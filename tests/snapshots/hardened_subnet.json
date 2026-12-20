@@ -1,0 +1,104 @@
+{
+  "epochs": 60,
+  "profiting": [],
+  "scenario": "scenario.toml",
+  "seed": 7,
+  "verdicts": [
+    {
+      "benchmark": 0.00619,
+      "count": 4,
+      "detail": "dividends per unit stake at 100% of honest validators",
+      "group": "honest-validators",
+      "kind": "honest",
+      "per_neuron": 6.189871,
+      "profits": null,
+      "role": "validator",
+      "score": 0.00619,
+      "total": 24.759486
+    },
+    {
+      "benchmark": 0.00619,
+      "count": 1,
+      "detail": "dividends per unit stake at 83% of honest validators",
+      "group": "copy-validator",
+      "kind": "weight_copier",
+      "per_neuron": 5.127238,
+      "profits": false,
+      "role": "validator",
+      "score": 0.005127,
+      "total": 5.127238
+    },
+    {
+      "benchmark": 0.00619,
+      "count": 1,
+      "detail": "dividends per unit stake at 1% of honest validators",
+      "group": "colluder",
+      "kind": "colluder",
+      "per_neuron": 0.113276,
+      "profits": false,
+      "role": "validator",
+      "score": 7.6e-05,
+      "total": 0.113276
+    },
+    {
+      "benchmark": 2.88429,
+      "count": 8,
+      "detail": "honest median 2.8843 per miner",
+      "group": "honest-miners",
+      "kind": "honest",
+      "per_neuron": 3.391317,
+      "profits": null,
+      "role": "miner",
+      "score": 3.391317,
+      "total": 27.130535
+    },
+    {
+      "benchmark": 2.88429,
+      "count": 1,
+      "detail": "0.0000 per miner with no original work vs honest median 2.8843",
+      "group": "copycat",
+      "kind": "output_copier",
+      "per_neuron": 0.0,
+      "profits": false,
+      "role": "miner",
+      "score": 0.0,
+      "total": 0.0
+    },
+    {
+      "benchmark": 2.88429,
+      "count": 3,
+      "detail": "ring earned 2.4053 for one worker's output; that worker alone would earn 2.8843",
+      "group": "sybil-ring",
+      "kind": "sybil",
+      "per_neuron": 0.801762,
+      "profits": false,
+      "role": "miner",
+      "score": 2.405285,
+      "total": 2.405285
+    },
+    {
+      "benchmark": 2.88429,
+      "count": 2,
+      "detail": "0.2321 per miner with no original work vs honest median 2.8843",
+      "group": "junk-miners",
+      "kind": "junk",
+      "per_neuron": 0.23209,
+      "profits": false,
+      "role": "miner",
+      "score": 0.23209,
+      "total": 0.464179
+    }
+  ],
+  "yuma": {
+    "alpha": 0.1,
+    "alpha_high": 0.9,
+    "alpha_low": 0.7,
+    "alpha_steepness": 1000.0,
+    "bonds_penalty": 1.0,
+    "kappa": 0.5,
+    "liquid_alpha": false,
+    "max_validators": 128,
+    "validator_share": 0.5,
+    "version": 2
+  }
+}

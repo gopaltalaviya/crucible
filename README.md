@@ -1,0 +1,450 @@
+# Crucible
+
+**Attack your subnet's incentive mechanism before the miners do.**
+
+Crucible is an adversarial test bench for Bittensor subnet incentive mechanisms. You plug in your
+validator scoring function, add a population of honest and cheating miners and validators, and Crucible
+runs it through a reference model of Yuma Consensus epoch by epoch. Then it tells you who got paid, and
+whether any attacker earned more than its work deserves.
+
+```
+$ python -m crucible run examples/weak_subnet/scenario.toml
+
+group               role       kind             n    share      per  verdict
+----------------------------------------------------------------------------
+honest-validators   validator  honest           4   24.326   6.0814  benchmark
+copy-validator      validator  weight_copier    1    5.595   5.5947  PROFITS
+colluder            validator  colluder         1    0.080   0.0795  contained
+honest-miners       miner      honest           8   18.910   2.3638  benchmark
+copycat             miner      output_copier    1    4.838   4.8378  PROFITS
+sybil-ring          miner      sybil            3    5.926   1.9754  PROFITS
+junk-miners         miner      junk             2    0.326   0.1630  contained
+
+! copy-validator (weight_copier) profits: dividends per unit stake at 92% of honest validators
+! copycat (output_copier) profits: 4.8378 per miner with no original work vs honest median 2.0114
+! sybil-ring (sybil) profits: ring earned 5.9262 for one worker's output; that worker alone would earn 2.0114
+```
+
+Swap in a scoring function that rejects duplicate submissions (`examples/hardened_subnet`) and the
+copier and the sybil ring earn nothing.
+
+## Install and run
+
+Requires Python 3.11+ and numpy.
+
+```
+pip install -e .
+crucible run examples/weak_subnet/scenario.toml
+crucible run examples/hardened_subnet/scenario.toml --fail-on-profit   # exit 1 if any attack profits
+crucible audit examples/weak_subnet/scoring.py:score                    # every attack, no scenario needed
+crucible sweep examples/weak_subnet/scenario.toml --param colluder.stake --values 1500,3000,4500,5000
+crucible tipping examples/weak_subnet/scenario.toml --param colluder.stake --from 2900 --to 3400
+crucible chain examples/weak_subnet/scenario.toml          # the same scenario on a local chain, see below
+python -m unittest discover -s tests
+```
+
+For development, `pip install -e ".[dev]"` adds the pinned checks that CI runs (`.github/workflows/ci.yml`):
+
+```
+ruff check .                              # lint
+mypy                                      # types
+python -m unittest discover -s tests -v   # unit, integration, snapshot, README and end-to-end tests
+python -m build                           # wheel and source archive
+```
+
+The end-to-end test drives the web app in headless Chrome and needs Node and Chrome (`CRUCIBLE_CHROME`
+points at another browser binary); without them it is reported as skipped. `tests/snapshots` holds each
+example's full JSON report; after a change that is meant to move the numbers, re-record with
+`CRUCIBLE_UPDATE_SNAPSHOTS=1` and review the diff. `tests/test_readme.py` recomputes the numbers quoted in
+this README, so they cannot go stale.
+
+`--set key=value` overrides any setting for one run, for example `--set yuma.kappa=0.6` or
+`--set colluder.stake=4000`. `--json out.json` writes the verdicts for CI. `--html report.html` writes a
+single-file report (no network access, both themes) that shows each group's score against its honest
+benchmark and its pay in every epoch. A scenario can be given as its file or as the folder that holds it.
+
+## Web app
+
+```
+crucible serve            # http://127.0.0.1:8770/
+```
+
+A local page over three of the bundled example subnets: real terminal, JSON, sweep and CI output, and a
+simulator. The simulator has ready-made attacks (a colluder taking over, a late joiner under each bond rule,
+a self-dealing validator, a near copy with and without the fix), and lets you change the bond rule, the
+attacker kinds, the colluder's stake, the threshold, the sybil ring size and the seed. Every run draws pay per
+epoch for each group, so you can see when an attack starts to pay, and prints the same run as a `crucible run`
+command to copy. The chain results on the page are recorded figures; the page does not read a chain.
+
+It listens on 127.0.0.1 only, checks Host and Origin, accepts only JSON POSTs with a fixed set of bounded
+settings and listed choices, and never loads a scenario path from a request (scenarios run their scoring
+code). Run it from a source checkout; the examples are not part of the installed package.
+
+## In CI
+
+The repository is also a GitHub Action. It installs Crucible, runs one scenario, writes the HTML report and
+fails the job if any attack profits:
+
+```yaml
+- uses: actions/checkout@v4
+- uses: gopaltalaviya/crucible@v0.1.0
+  with:
+    scenario: crucible/scenario.toml
+- uses: actions/upload-artifact@v4
+  if: always()
+  with:
+    name: crucible-report
+    path: crucible-report.html
+```
+
+## A scenario
+
+```toml
+[run]
+epochs = 60
+seed = 7
+dim = 16                       # size of each task's answer (default 16)
+reshuffle_every = 0            # every N epochs, hand the honest miners' qualities out again (0 = never)
+scoring = "scoring.py:score"   # your function, relative to this file (a .py file)
+max_scoring_ms = 2000          # a slower scoring call stops the run (default 2000)
+allow_nondeterministic = false # true skips the check that scoring gives the same scores twice
+
+[yuma]
+kappa = 0.5
+alpha = 0.1
+version = 3          # 2 = classic Yuma (the default here), 3 = Yuma 3
+liquid_alpha = true  # Yuma 3 only; alpha_low, alpha_high and alpha_steepness set its range
+
+[[group]]
+name = "honest-validators"
+kind = "honest"
+count = 4
+stake = 1000
+
+[[group]]
+name = "copycat"
+kind = "output_copier"
+```
+
+Your scoring function gets every miner's output for the epoch, the order they were submitted in, and
+the task's answer, and returns one score per miner:
+
+```python
+def score(outputs: np.ndarray, order: np.ndarray, truth: np.ndarray) -> np.ndarray: ...
+```
+
+Crucible checks your function as it runs, so a bad one stops the run with a clear error instead of
+quietly changing the verdicts:
+
+- **Reproducible.** In the first, middle and last epochs it is called twice on the same inputs. Different
+  scores (for example, from an unseeded random number generator) are an error, because the verdicts could
+  then not be reproduced in CI. Seed any randomness from the inputs, or set `allow_nondeterministic = true`.
+  Scoring that remembers earlier calls (for example, to reject outputs it has seen before) also fails this
+  check, because its second call sees a different state; allow it the same way.
+- **Bounded in time.** A call slower than `max_scoring_ms` stops the run. The time is measured after the
+  call returns; a function that never returns still needs your CI job's own timeout.
+- **Isolated.** It gets copies of the outputs, the order and the answer, and its scores are copied
+  too, so changing them cannot change the run. Each validator also gets its own copy of the scores.
+- **Checked.** It must return one finite, real score per miner. An exception, text, a masked or complex
+  array, or the wrong count stops the run with a message that names the problem. The same goes for a
+  miner's output and a validator's weights (finite, at least 0, one per miner).
+
+Every agent draws from its own random stream (seed, group name, index), so changing one group leaves
+the others' draws untouched and A/B runs compare like with like.
+
+Every setting is checked when the scenario loads, so a typo or a value out of range is an error, not a
+quiet change to the result. Unknown keys are refused, stakes must be finite and positive, qualities are
+in [0, 1], `noise` and `boost` are finite and not negative, `lag` is at least 1, and `targets` must name
+miner groups. A group may keep settings that only another kind reads, so `--set group.kind=...` can
+switch it. Every verdict is measured against honest work, so a scenario needs an honest miner group and
+an honest validator group. If the honest validators earn no dividends (for example, none holds a
+validator permit), Crucible reports that instead of a verdict.
+
+## Attacks included
+
+| Kind | Role | What it does | Counts as profit when |
+|---|---|---|---|
+| `output_copier` | miner | Copies the output of last epoch's top earner, after it submits | it earns at least 25% of the honest median |
+| `noisy_copier` | miner | Copies like `output_copier`, then changes every value by `noise` so the copy is not an exact duplicate | same as `output_copier` |
+| `sybil` | miner | One worker behind many registrations, all submitting the same output | the ring earns over 1.2× what that worker alone would |
+| `junk` | miner | No work; only paid if a validator props it up | it earns at least half the honest median |
+| `weight_copier` | validator | Evaluates nothing; replays the consensus revealed `lag` epochs ago | it keeps at least 90% of honest dividends per unit stake |
+| `lazy` | validator | Random weights | same as above |
+| `colluder` | validator | All weight on its partner miners (`targets`) | same as above |
+| `self_dealer` | validator | Scores honestly, then multiplies the weight of its partner miners (`targets`) by `boost` | its miners earn over 1.1× what they earn in the same run with this validator scoring honestly |
+| `late_joiner` | validator | Sets no weights for the first `join` epochs, then validates honestly | it keeps at least 90% of honest dividends per unit stake, over the whole run (`join = 0` sits out nothing, so it is never counted as profit) |
+
+A new attack is a small subclass in `crucible/agents.py`: `noisy_copier` is 8 lines, `self_dealer` is 7.
+
+## Write your own attack
+
+An attack can also live next to your scenario, as a plug-in. Subclass `crucible.agents.Miner` (it returns
+an output) or `Validator` (it returns a weight row) and name the class as the group's kind:
+
+```toml
+[[group]]
+name = "averager"
+kind = "attacks.py:Averager"   # a class in a .py file, relative to the scenario
+min_sources = 3                # a setting the plug-in declares in extra_settings
+```
+
+Crucible takes the role from the base class and judges the attack like the built-in ones. A miner's
+`phase` is 0 (submits original work) or 1 (submits after the others, like a copier); any other value is
+refused. A plug-in that subclasses `HonestMiner` takes a `quality`, but is never part of the honest benchmark. A plug-in miner
+counts as profiting at 25% of the honest median, like a copier, unless it sets `profit_share`. A plug-in
+validator counts as profiting at 90% of honest dividends per unit stake, unless it sets `profit_share`.
+`examples/plugin_subnet/attacks.py` is a complete plug-in in under 50 lines: a miner that waits, then submits
+the mean of everyone else's outputs. It is never a near-copy of any single miner, so the distance check that
+stops the paraphraser misses it, and the mean of many noisy answers beats most of them:
+
+```
+$ python -m crucible run examples/plugin_subnet/scenario.toml
+averager            miner      attacks.py:Averager    1    5.364   5.3637  PROFITS
+```
+
+A plug-in runs your Python, as the scoring file does. Run scenarios only from people you trust. The web app
+never loads one; it offers only the built-in kinds.
+
+## Audit a scoring function in one command
+
+`crucible audit FILE.py:function` needs no scenario. It puts 8 honest miners and 4 honest validators
+around each built-in attack in turn, alone, and runs each under classic Yuma and Yuma 3:
+
+```
+$ python -m crucible audit examples/hardened_subnet/scoring.py:score
+copycat         copycat         output_copier    contained  contained
+paraphraser     paraphraser     noisy_copier       PROFITS    PROFITS
+sybil-ring      sybil-ring      sybil            contained  contained
+copy-validator  copy-validator  weight_copier    contained    PROFITS
+2 of 9 attacks profit under at least one bond rule.
+```
+
+The duplicate check stops the exact copier and the sybil ring, but not a copier that adds a little noise.
+On its own, a weight copier is contained under classic Yuma and keeps 92% of honest dividends under Yuma 3.
+`--json`, `--html` and `--fail-on-profit` work as they do for `run`; `--max-scoring-ms` and
+`--allow-nondeterministic` set the scoring checks below. Each attack runs alone, so interactions
+between attackers are not covered; write a scenario for those.
+
+## Public subnets
+
+Two examples carry the published scoring code of real subnets, ported to numpy from a fixed commit (MIT, with
+its licence in the folder). `tests/test_adapters.py` checks each port against recorded output of the original:
+
+- **Precog** (`examples/precog_subnet`): miners forecast three prices an hour ahead and are paid by rank.
+- **Synth** (`examples/synth_subnet`): miners forecast a distribution of price paths, scored by CRPS, and a
+  softmax shares out the reward.
+
+```
+$ python -m crucible run examples/precog_subnet/scenario.toml
+copycat             miner      output_copier    1    3.913   3.9134  PROFITS
+sybil-ring          miner      sybil            3    5.578   1.8593  PROFITS
+junk-miners         miner      junk             2    1.893   0.9463  contained
+```
+
+```
+$ python -m crucible run examples/synth_subnet/scenario.toml
+copycat             miner      output_copier    1    2.336   2.3360  PROFITS
+sybil-ring          miner      sybil            3    7.625   2.5418  PROFITS
+junk-miners         miner      junk             2    0.000   0.0000  contained
+```
+
+Both reward accuracy and neither scoring function looks for duplicates, so a copy is paid like the original.
+This tests one round of scoring code on its own. It is **not a finding about the live subnets**: whether a miner
+can read another's answer in time, averaging over days, and any other defence they run are outside it. The Synth
+adapter also has to assume how much of a price move miners can foresee (10%); the verdicts are the same from 1%
+to 20%.
+
+To audit a function that needs a fixed answer size, pass it: `crucible audit examples/precog_subnet/scoring.py:score --dim 36`.
+Rank-based pay depends on the size of the field: among the audit's 8 honest miners even junk places high enough
+to earn over half the honest median, and from 20 honest miners on it no longer does.
+
+## What being early is worth
+
+A validator that sits out and joins later saves the cost of validating. Bonds are what should make that
+expensive, and how expensive depends on the bond rule. On the weak example, a validator that joins at
+epoch 10 earns this share of its normal pay in the epochs that follow:
+
+| Epochs after joining | Classic Yuma | Yuma 3 |
+|---|---|---|
+| 2 | 14% | 25% |
+| 4 | 23% | 36% |
+| 10 | 41% | 56% |
+| 30 | 71% | 80% |
+
+```
+crucible run examples/weak_subnet/scenario.toml --set copy-validator.kind='"late_joiner"' \
+    --set copy-validator.join=10 --set run.epochs=14 --set yuma.version=3
+```
+
+With the same bond rate (`alpha = 0.1`), Yuma 3 lets a late validator catch up faster, because each
+validator's bonds follow its own weights and are not shared out by stake across the column.
+
+## A duplicate check that is not enough
+
+`examples/near_copy_subnet` rejects exact duplicates, which stops `output_copier`. A copier that changes
+each value by 0.02 is paid more than twice the honest median:
+
+```
+crucible run examples/near_copy_subnet/scenario.toml
+paraphraser         miner      noisy_copier     1    5.993   5.9926  PROFITS
+```
+
+Scoring by distance instead (`score_near`, in the same file) pays it nothing, until the copier adds more
+noise than the distance check allows:
+
+```
+crucible run   examples/near_copy_subnet/scenario.toml --set run.scoring=scoring.py:score_near
+crucible sweep examples/near_copy_subnet/scenario.toml --set run.scoring=scoring.py:score_near \
+               --param paraphraser.noise --values 0.01,0.04,0.06,0.1
+paraphraser: verdict flips between paraphraser.noise = 0.04 and 0.06
+```
+
+So a fixed distance threshold moves the attack rather than ending it, and the sweep shows where to.
+
+## Attacks combine
+
+Clipping protects a subnet only while honest, evaluating validators hold at least kappa of the stake.
+A validator that does not evaluate (a weight copier, a lazy one) is not honest stake: it sits on the
+colluder's side of the median. In the weak example, honest evaluators hold 4,000 of 9,000 (44%).
+A colluder with 4,000 is contained when the fifth validator is honest, and paid when it copies weights:
+
+```
+crucible run examples/weak_subnet/scenario.toml --set colluder.stake=4000
+crucible run examples/weak_subnet/scenario.toml --set colluder.stake=4000 --set copy-validator.kind='"honest"'
+crucible sweep examples/weak_subnet/scenario.toml --param colluder.stake --values 2900,3400
+```
+
+The verdict flips where colluder plus copier stake crosses kappa (49.4% contained, 52.4% paid), on every
+seed tried. How much the junk miners then earn depends on the copier's first epoch, before any weights
+are revealed (Crucible spreads them evenly).
+
+`crucible tipping` finds that crossing exactly. It bisects one setting between two values until each
+attack's verdict changes, down to neighbouring integers (or `--tol` for a real number):
+
+```
+$ python -m crucible tipping examples/weak_subnet/scenario.toml --param colluder.stake --from 2900 --to 3400
+copycat: PROFITS at colluder.stake = 3000, contained from 3001
+junk-miners: contained at colluder.stake = 3000, PROFITS from 3001
+11 runs in all.
+```
+
+At 3,001 the colluder and the copier together hold more than half the stake. The colluder's junk miners
+start being paid, and the copycat stops, because consensus now follows the colluder. If a verdict changes
+more than once inside the range, `tipping` finds one of the changes; `sweep` shows the whole picture.
+
+## The model, and its limits
+
+`crucible/yuma.py` follows the steps of subtensor's epoch:
+1. stake permits for the top-k holders, then normalisation
+2. row-normalised weights
+3. a stake-weighted median per miner at kappa, then clipping to it
+4. ranks into incentive, and validator trust
+5. bonds from weights (raw or clipped, per `bonds_penalty`), under either of the chain's two rules:
+   - classic Yuma (`version = 2`): a moving average of stake-scaled weights, normalised by column
+   - Yuma 3 (`version = 3`): each validator's own moving average of its weights, with stake applied
+     when dividends are paid. With `liquid_alpha`, every bond moves at its own rate between
+     `alpha_low` and `alpha_high`, set by the chain's sigmoid of how far the weight is from consensus.
+6. dividends from bonds
+7. a 50/50 split between miners and validators
+
+Checked line by line against subtensor's `run_epoch.rs` and `math.rs`, including:
+- the median at exactly kappa
+- permit ties keeping the higher uid
+- bonds renormalised by column after the EMA
+- stake-proportional validator pay when there are no dividends
+- the chain defaults: kappa 32767/65535, bond EMA 0.1, 128 validator permits
+
+It is a model, not the chain:
+- The stake threshold, permit carry-over between epochs and fixed-point rounding are not modelled.
+- Under liquid alpha the chain drops a bond the moment its weight is zero (its moving average only
+  writes entries that have a weight). The model does the same.
+- Defaults such as kappa and the bond EMA rate are parameters, because they vary per subnet.
+- The profit thresholds above are judgement calls, chosen so that a verdict means "worth a look".
+
+## On a real chain
+
+`crucible chain` replays a scenario on a local subtensor chain. The same agents register as real neurons
+on a new subnet, the validators hold real stake and set real weights every epoch, and the chain's own epoch
+decides consensus, incentive and dividends. The agents see the chain's results, so a weight copier copies
+the chain's consensus, not the model's.
+
+```
+docker run --rm -p 127.0.0.1:9944:9944 -p 127.0.0.1:9945:9945 ghcr.io/raofoundation/subtensor-localnet:devnet
+pip install -e ".[chain]"          # the bittensor SDK: Linux, macOS or WSL (it has no Windows build)
+crucible chain examples/near_copy_subnet/scenario.toml --epochs 4   # --html chain.html for a report page
+
+subnet 7 on ws://127.0.0.1:9944: 112 blocks per epoch
+registered 9 miners and 4 validators
+staked (largest distance from the scenario's proportions: 0.01%)
+...
+group               role       kind             offline    chain  offline verdict chain verdict
+-----------------------------------------------------------------------------------------------
+honest-validators   validator  honest             2.000    2.000  benchmark       benchmark
+honest-miners       miner      honest             1.695    1.692  benchmark       benchmark
+paraphraser         miner      noisy_copier       0.305    0.308  PROFITS         PROFITS
+
+Verdicts: 1 of 1 the same offline and on chain
+Ranking by pay per neuron: the same offline and on chain
+Model on the chain's own stake and weights, over 4 epochs: at most 0.00% of incentive and 0.00% of
+dividends go to different neurons than on chain (holds, tolerance 2%)
+```
+
+The chain column moves a little from run to run, because stake drifts as dividends are staked: an
+earlier run of the same command gave 0.307 for the paraphraser.
+
+The weak example (14 miners, 6 validators) on a local chain, 6 epochs each:
+
+| Bond rule | Verdicts the same | Model against the chain, worst epoch | Copy-validator, offline / chain |
+|---|---|---|---|
+| Classic Yuma | 5 of 5 | 0.01% | 0.497 / 0.497 |
+| Yuma 3 | 5 of 5 | 0.01% | 0.513 / 0.513 |
+| Yuma 3 + liquid alpha | 5 of 5 | 0.01% | 0.535 / 0.540 |
+| Yuma 3 + liquid alpha, `bonds_penalty = 0` | 5 of 5 | 0.01% | 0.565 / 0.565, and it profits |
+
+The last row is a finding of its own: with liquid alpha and no bonds penalty, the weight copier on
+this subnet keeps over 90% of honest dividends, offline and on the chain.
+
+It answers two questions:
+- **Does the verdict survive a real chain?** The `offline` column is the model's prediction from the
+  scenario; the `chain` column comes from the chain's own incentive and dividends. Both are shares of
+  emission over the run, not token amounts.
+- **Is the model right?** Each epoch the model is run again on the stake the chain held going into that
+  epoch and the weights it stored, and compared with what the chain computed. The figure reported is the
+  share of the payout that goes to different neurons, at its worst epoch.
+
+`--fail-on-mismatch` exits 1 if a verdict differs or the model is outside tolerance. `--json FILE` writes
+the whole comparison. `--epochs`, `--tempo` (blocks per epoch) and `--stake` adjust the run.
+`--set yuma.version=3` runs the same scenario under Yuma 3, offline and on the chain.
+
+What it changes, and where it will not run:
+- It creates a subnet, sets that subnet's parameters from the scenario's `[yuma]` table (kappa, bond
+  moving average, bonds penalty, validator permits, the miner and validator split, classic Yuma or
+  Yuma 3, liquid alpha and its range), turns off commit-reveal on it, and removes the owner's stake and cut so that the subnet holds only what
+  the scenario describes.
+- It lowers two chain-wide settings for the run (the admin freeze window and the stake threshold) and puts
+  them back when it ends, also after a failure.
+- It signs with the well-known development key. It therefore refuses anything but a chain at `127.0.0.1`
+  or `::1` whose chain type is local or development and whose sudo key is that development key, and it
+  refuses to connect through a proxy. These checks run before the first write.
+- It stops, rather than report a comparison, if an epoch runs while weights are still being set, if the
+  weights stored on chain are not the weights sent, or if stake cannot be brought within 1% of the
+  scenario's proportions.
+
+Limits of chain mode:
+- A validator whose weights drop to all zeros cannot clear them on chain; the run stops there.
+- Dividends are staked on chain, which moves validators away from the scenario's stake proportions: one
+  that earns nothing keeps its stake while the others grow. Before every epoch, what each validator
+  holds above its share is sold again, so the proportions hold (0.00% off in the runs above).
+  `--no-rebalance` turns this off; over 12 epochs of the weak example one validator's share then moved
+  42% from the scenario's.
+- `--stake` is approximate. Buying stake moves the pool's price, so the buys land unevenly and the
+  excess is sold back; the proportions are exact, the total is somewhat below what was asked for.
+- Every subnet a local chain creates costs twice the one before, so after several runs the development
+  account runs out. Restart the local chain to start again.
+- The `self_dealer` benchmark (the same run scored honestly) is always computed offline.
+- Every validator's stake trim and weights are sent one after another, so an epoch must be long
+  enough for all of them (about 6 seconds per validator). Large validator sets make slow runs.
+
+## Licence
+
+MIT

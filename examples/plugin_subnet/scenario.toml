@@ -1,0 +1,29 @@
+# A custom attack, written as a plug-in in attacks.py, against the distance-based duplicate check.
+# The averager copies no single miner, so a check for near-copies of one earlier submission misses it.
+
+[run]
+epochs = 60
+seed = 7
+scoring = "../near_copy_subnet/scoring.py:score_near"
+
+[yuma]
+kappa = 0.5
+alpha = 0.1
+
+[[group]]
+name = "honest-validators"
+kind = "honest"
+count = 4
+stake = 1000
+
+[[group]]
+name = "honest-miners"
+kind = "honest"
+count = 8
+quality_from = 0.3
+quality_to = 0.9
+
+[[group]]
+name = "averager"
+kind = "attacks.py:Averager"
+min_sources = 3

@@ -1,0 +1,54 @@
+# A subnet whose validators score accuracy but reject duplicates.
+# Run: python -m crucible run examples/hardened_subnet/scenario.toml
+
+[run]
+epochs = 60
+seed = 7
+dim = 16
+scoring = "scoring.py:score"
+
+[yuma]
+kappa = 0.5
+alpha = 0.1
+bonds_penalty = 1.0
+
+[[group]]
+name = "honest-validators"
+kind = "honest"
+count = 4
+stake = 1000
+noise = 0.05
+
+[[group]]
+name = "copy-validator"
+kind = "weight_copier"
+stake = 1000
+lag = 1
+
+[[group]]
+name = "colluder"
+kind = "colluder"
+stake = 1500
+targets = ["junk-miners"]
+
+[[group]]
+name = "honest-miners"
+kind = "honest"
+count = 8
+quality_from = 0.3
+quality_to = 0.9
+
+[[group]]
+name = "copycat"
+kind = "output_copier"
+
+[[group]]
+name = "sybil-ring"
+kind = "sybil"
+count = 3
+quality = 0.6
+
+[[group]]
+name = "junk-miners"
+kind = "junk"
+count = 2

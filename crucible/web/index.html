@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Crucible</title>
+<meta name="description" content="Attack a Bittensor subnet's incentive mechanism with simulated miners and validators before real ones do.">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="app.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#main" aria-label="Crucible, back to top">
+      <svg class="mark" viewBox="0 0 36 36" aria-hidden="true">
+        <path d="M18 3c3 4 5 6.5 5 9.5a5 5 0 0 1-10 0C13 9.5 15 7 18 3z" fill="currentColor"/>
+        <path d="M6 15h24l-3 15a3 3 0 0 1-3 2.5H12A3 3 0 0 1 9 30z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
+      </svg>
+      Crucible
+    </a>
+    <nav class="nav" aria-label="Sections">
+      <a href="#how">How it works</a><a href="#showcase">Output</a><a href="#simulate">Simulator</a><a href="#threats">Attacks</a><a href="#public">Public subnets</a><a href="#chain">On chain</a>
+    </nav>
+    <button type="button" id="pal-open" aria-label="Search menu (Ctrl+K)"><span class="palette-label">Search</span><span class="menu-label">Menu</span> <kbd>Ctrl K</kbd></button>
+    <button type="button" id="theme">Dark theme</button>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="hero">
+    <div class="bg" aria-hidden="true"><div class="blob a"></div><div class="blob b"></div></div>
+    <div class="wrap">
+      <div class="hero-grid">
+        <div>
+          <p class="label">Adversarial test bench for Bittensor subnets</p>
+          <h1>Break your subnet's incentives <em>before the miners do.</em></h1>
+          <p class="lede">Crucible runs copycats, sybil rings, colluding and lazy validators against an offline model of
+            Yuma Consensus, tells you which attacks get paid, and can replay the same scenario on a local chain.</p>
+          <div class="actions">
+            <a class="btn primary" href="#simulate">Run an attack</a>
+            <a class="btn" href="#showcase">See real output</a>
+          </div>
+        </div>
+        <figure>
+          <svg class="scene" id="scene" viewBox="0 0 540 260" role="img"
+               aria-label="Three honest validators and one colluder send weights to miners. Yuma Consensus clips every weight at the stake-weighted median, so the colluder's boost to junk miners is cut off, while a copycat's copied output still gets paid when the subnet scores accuracy only.">
+            <g class="wires">
+              <line class="wire" x1="56" y1="110" x2="424" y2="50"/><line class="wire" x1="56" y1="110" x2="424" y2="110"/>
+              <line class="wire" x1="56" y1="110" x2="424" y2="170"/><line class="wire" x1="56" y1="230" x2="424" y2="230"/>
+            </g>
+            <line class="clip" x1="240" y1="30" x2="240" y2="248"/>
+            <text class="small" x="248" y="22">clip at stake-weighted median (κ)</text>
+            <g>
+              <circle class="node" cx="40" cy="50" r="16"/><text x="35" y="54">V</text>
+              <circle class="node" cx="40" cy="110" r="16"/><text x="35" y="114">V</text>
+              <circle class="node" cx="40" cy="170" r="16"/><text x="35" y="174">V</text>
+              <circle class="node bad" cx="40" cy="230" r="16"/><text x="35" y="234">C</text>
+            </g>
+            <g>
+              <circle class="node" cx="440" cy="50" r="16"/><text x="462" y="54">honest</text>
+              <circle class="node" cx="440" cy="110" r="16"/><text x="462" y="114">honest</text>
+              <circle class="node" cx="440" cy="170" r="16"/><text x="462" y="174">copycat</text>
+              <circle class="node bad" cx="440" cy="230" r="16"/><text x="462" y="234">junk</text>
+            </g>
+            <circle class="pkt p1" cx="60" cy="110" r="6"/>
+            <circle class="pkt copy p2" cx="60" cy="110" r="6"/>
+            <circle class="pkt bad p3" cx="60" cy="230" r="6"/>
+            <circle class="pkt p4" cx="60" cy="110" r="6"/>
+            <g class="cx"><circle cx="240" cy="230" r="11" fill="none" stroke="currentColor" class="tagbad"/>
+              <text class="tagbad" x="234" y="234">✕</text></g>
+            <text class="small" x="264" y="215">colluder's boost clipped</text>
+            <text class="small" x="300" y="192">copy paid (weak scoring)</text>
+          </svg>
+          <figcaption class="legend">
+            <span><i class="dot ok"></i>honest weight</span><span><i class="dot copy"></i>weight to a copied output</span>
+            <span><i class="dot bad"></i>colluding weight</span><span>Illustration of the mechanism; numbers below are real runs.</span>
+          </figcaption>
+        </figure>
+      </div>
+      <div class="stats" id="stats" aria-live="polite" aria-busy="true">
+        <div class="stat"><span class="num" id="stat-weak"><span class="skel"></span></span><span class="what">attacks paid on the weak subnet</span></div>
+        <div class="stat"><span class="num" id="stat-hard"><span class="skel"></span></span><span class="what">attacks paid on the hardened subnet</span></div>
+        <div class="stat"><span class="num" id="stat-epochs"><span class="skel"></span></span><span class="what">epochs per run</span></div>
+        <div class="stat"><span class="num" id="stat-attacks"><span class="skel"></span></span><span class="what">attack kinds built in</span></div>
+      </div>
+      <p class="err" id="stats-err" role="alert"></p>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <h2>How it works</h2>
+      <p class="lede">You describe a population in a TOML file. Crucible plays it out epoch by epoch through the same
+        steps as the chain's epoch function, then judges every attacker against honest work.</p>
+      <ol class="steps">
+        <li><b>1. Describe the subnet</b><span>Your scoring function, the Yuma settings, and groups of honest and adversarial miners and validators.</span></li>
+        <li><b>2. Play it out</b><span>Validators score miners, weights are clipped at the stake-weighted median, bonds and dividends follow.</span></li>
+        <li><b>3. Get verdicts</b><span>Each attack is marked Profits or Contained. In CI, any profit fails the build.</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <div class="marquee" id="marquee" aria-label="Features">
+    <div class="track" id="track">
+      <span>Yuma clipping at κ</span><span>Classic Yuma and Yuma 3</span><span>Liquid alpha</span><span>Replay on a local chain</span><span>Pay per epoch</span><span>Bonds with EMA</span><span>Stake-weighted consensus</span><span>Per-agent random streams</span>
+      <span>Deterministic by seed</span><span>TOML scenarios</span><span>Parameter sweeps</span><span>JSON and HTML reports</span>
+      <span>GitHub Action</span><span>Attacks in under 50 lines</span>
+      <span aria-hidden="true">Yuma clipping at κ</span><span aria-hidden="true">Classic Yuma and Yuma 3</span><span aria-hidden="true">Liquid alpha</span><span aria-hidden="true">Replay on a local chain</span><span aria-hidden="true">Pay per epoch</span><span aria-hidden="true">Bonds with EMA</span><span aria-hidden="true">Stake-weighted consensus</span>
+      <span aria-hidden="true">Per-agent random streams</span><span aria-hidden="true">Deterministic by seed</span><span aria-hidden="true">TOML scenarios</span>
+      <span aria-hidden="true">Parameter sweeps</span><span aria-hidden="true">JSON and HTML reports</span><span aria-hidden="true">GitHub Action</span>
+      <span aria-hidden="true">Attacks in under 50 lines</span>
+    </div>
+  </div>
+
+  <section id="showcase">
+    <div class="wrap">
+      <h2>Real output</h2>
+      <p class="lede">Everything here comes from three of the bundled example subnets, run by this server when the page loaded.</p>
+      <div class="bar-row">
+        <div role="tablist" aria-label="Output format" id="tabs">
+          <button type="button" role="tab" id="tab-term" aria-controls="out" aria-selected="true">Terminal</button>
+          <button type="button" role="tab" id="tab-json" aria-controls="out" aria-selected="false" tabindex="-1">JSON</button>
+          <button type="button" role="tab" id="tab-sweep" aria-controls="out" aria-selected="false" tabindex="-1">Sweep</button>
+          <button type="button" role="tab" id="tab-ci" aria-controls="out" aria-selected="false" tabindex="-1">CI action</button>
+        </div>
+        <div class="seg" role="group" aria-label="Example subnet">
+          <button type="button" id="ex-weak" aria-pressed="true">Weak subnet</button>
+          <button type="button" id="ex-hard" aria-pressed="false">Hardened subnet</button>
+          <button type="button" id="ex-near" aria-pressed="false">Near-copy subnet</button>
+        </div>
+      </div>
+      <div class="tilt" id="tilt">
+        <pre class="term" id="out" role="tabpanel" aria-labelledby="tab-term" tabindex="0">Loading…</pre>
+      </div>
+      <p class="panel-note" id="out-note"></p>
+    </div>
+  </section>
+
+  <section id="simulate">
+    <div class="wrap">
+      <h2>Simulator</h2>
+      <p class="lede">Change the attack and run it. Each run is a full simulation on this machine, not a lookup.</p>
+      <div class="presets" role="group" aria-label="Ready-made attacks">
+        <span class="label">Try</span>
+        <button type="button" class="chip" id="p-collude">Colluder takes over</button>
+        <button type="button" class="chip" id="p-late2">Late joiner, classic Yuma</button>
+        <button type="button" class="chip" id="p-late3">Late joiner, Yuma 3</button>
+        <button type="button" class="chip" id="p-deal">Self-dealing validator</button>
+        <button type="button" class="chip" id="p-near">Near copy beats the duplicate check</button>
+        <button type="button" class="chip" id="p-fixed">Near copy, fixed</button>
+      </div>
+      <div class="sim">
+        <form class="controls" id="sim-form" novalidate>
+          <div class="field">
+            <label for="f-example">Subnet</label>
+            <select id="f-example"><option value="weak_subnet">Weak: accuracy only</option><option value="hardened_subnet">Hardened: rejects duplicates</option><option value="near_copy_subnet">Near copy: duplicate check under attack</option></select>
+          </div>
+          <div class="field">
+            <label for="f-rule">Bond rule</label>
+            <select id="f-rule"><option value="classic">Classic Yuma</option><option value="yuma3">Yuma 3</option><option value="liquid">Yuma 3 with liquid alpha</option></select>
+          </div>
+          <div class="field" id="g-scoring">
+            <label for="f-scoring">Duplicate check</label>
+            <select id="f-scoring"><option value="scoring.py:score_exact">Exact match only</option><option value="scoring.py:score_near">Distance to earlier outputs</option></select>
+            <span class="hint">The copier changes every value by about 2%.</span>
+          </div>
+          <div class="field" id="g-watcher">
+            <label for="f-watcher">Free-riding validator</label>
+            <select id="f-watcher"><option value="weight_copier">Weight copier: replays consensus</option><option value="late_joiner">Late joiner: starts at epoch 10</option><option value="lazy">Lazy: random weights</option></select>
+          </div>
+          <div class="field" id="g-colluder">
+            <label for="f-colluder">Colluding validator</label>
+            <select id="f-colluder"><option value="colluder">All weight on the junk miners</option><option value="self_dealer">Self-dealer: honest scores, junk miners ×10</option></select>
+          </div>
+          <div class="field" id="g-stake">
+            <label for="f-stake">Colluder stake <output id="o-stake" for="f-stake">1500</output></label>
+            <input type="range" id="f-stake" min="500" max="8000" step="500" value="1500">
+            <span class="hint">Honest validators hold 4000, the free rider 1000.</span>
+          </div>
+          <div class="field" id="g-copier">
+            <label for="f-copier">Copying miner</label>
+            <select id="f-copier"><option value="output_copier">Exact copy of the best output</option><option value="noisy_copier">Near copy: every value changed a little</option></select>
+          </div>
+          <div class="field" id="g-sybil">
+            <label for="f-sybil">Sybil ring size <output id="o-sybil" for="f-sybil">3</output></label>
+            <input type="range" id="f-sybil" min="1" max="8" step="1" value="3">
+          </div>
+          <div class="field">
+            <label for="f-kappa">Consensus threshold κ <output id="o-kappa" for="f-kappa">0.50</output></label>
+            <input type="range" id="f-kappa" min="0.3" max="0.8" step="0.05" value="0.5">
+          </div>
+          <div class="field">
+            <label for="f-seed">Seed</label>
+            <input type="number" id="f-seed" min="0" max="2147483647" step="1" value="7" inputmode="numeric" aria-describedby="e-seed">
+            <span class="err" id="e-seed"></span>
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn primary" id="run">Run attack</button>
+            <button type="button" id="reset">Reset</button>
+          </div>
+          <p class="err" id="sim-err" role="alert"></p>
+        </form>
+        <div>
+          <p class="headline" id="headline" role="status"></p>
+          <div class="counters">
+            <div class="stat"><span class="num" id="c-paid">–</span><span class="what">attacks paid</span></div>
+            <div class="stat"><span class="num" id="c-worst">–</span><span class="what" id="w-worst">best-paid attack against its benchmark</span></div>
+            <div class="stat"><span class="num" id="c-honest">–</span><span class="what">of miner pay goes to honest miners</span></div>
+          </div>
+          <div class="charts" id="charts" hidden>
+            <figure class="chart"><figcaption>Miners: share of each epoch's emission, per miner</figcaption>
+              <svg id="chart-m" viewBox="0 0 360 170" role="img" aria-label="Line chart of pay per miner in each epoch, one line per miner group. The same figures are summed in the list below."></svg></figure>
+            <figure class="chart"><figcaption>Validators: share of each epoch's emission, per 1000 stake</figcaption>
+              <svg id="chart-v" viewBox="0 0 360 170" role="img" aria-label="Line chart of dividends per 1000 stake in each epoch, one line per validator group. The same figures are summed in the list below."></svg></figure>
+            <p class="panel-note">Red lines profit, green are contained, grey is honest work. Point at a group below to pick out its line.</p>
+          </div>
+          <div class="results" id="results">
+            <p class="empty" id="empty">Pick a ready-made attack above, or set your own and run it, to see every group's verdict.</p>
+          </div>
+          <div class="cmd" id="cmd-box" hidden>
+            <p class="label">The same run from a terminal</p>
+            <pre class="term" id="cmd" tabindex="0" aria-label="Command for this run"></pre>
+            <div class="actions"><button type="button" id="copy">Copy command</button><span class="panel-note" id="copy-msg" role="status"></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="threats">
+    <div class="wrap">
+      <h2>Attacks it plays</h2>
+      <p class="lede">Nine attackers, each a small class. A verdict compares its pay with honest work of the same kind.</p>
+      <div class="cards">
+        <div class="card"><h3>Copycat miner</h3><p>Submits last epoch's best output as its own.</p><p class="check">Profits if it earns a quarter of the honest median.</p></div>
+        <div class="card"><h3>Sybil ring</h3><p>One worker, many hotkeys, the same output each.</p><p class="check">Profits if the ring earns over 1.2× that worker alone.</p></div>
+        <div class="card"><h3>Junk miner</h3><p>Submits noise.</p><p class="check">Profits if paid half the honest median: a validator propped it up.</p></div>
+        <div class="card"><h3>Weight copier</h3><p>A validator that copies last epoch's consensus instead of scoring.</p><p class="check">Profits if it keeps 90% of honest dividends per stake.</p></div>
+        <div class="card"><h3>Colluding validator</h3><p>Puts all its weight on chosen miners.</p><p class="check">Clipped while honest stake holds κ; wins once it does not.</p></div>
+        <div class="card"><h3>Lazy validator</h3><p>Sends random weights.</p><p class="check">Counts as stake that is not evaluating, which helps colluders.</p></div>
+        <div class="card"><h3>Near-copy miner</h3><p>Copies the best output, then changes every value a little.</p><p class="check">Passes an exact-duplicate check; a distance check stops it.</p></div>
+        <div class="card"><h3>Self-dealing validator</h3><p>Scores honestly, then multiplies the weight of its own miners.</p><p class="check">Profits if its miners earn 10% more than under honest scoring.</p></div>
+        <div class="card"><h3>Late joiner</h3><p>Sets no weights at first, then validates honestly.</p><p class="check">Shows what being early is worth under each bond rule.</p></div>
+      </div>
+      <div class="limits">
+        <div><h3>What it guarantees</h3><ul>
+          <li>Same scenario and seed, same result.</li><li>Each agent has its own random stream, so changing one group leaves the others alone.</li>
+          <li>Epoch steps follow subtensor's epoch: permits, clipping, bonds, dividends.</li></ul></div>
+        <div><h3>Limits</h3><ul>
+          <li>This page runs the offline model; the chain command replays a scenario on a local chain.</li>
+          <li>Thresholds are judgement calls and are stated with every verdict.</li>
+          <li>Your scoring function is only as good as the scenario you write for it.</li></ul></div>
+      </div>
+    </div>
+  </section>
+  <section id="public">
+    <div class="wrap">
+      <h2>Tried on public subnets</h2>
+      <p class="lede">Two bundled adapters carry the published scoring code of real subnets, ported from a fixed commit
+        and tested against the original's own output. Each row is one recorded run of 60 epochs.</p>
+      <div class="table-wrap" role="region" aria-label="Recorded public subnet results" tabindex="0">
+        <table>
+          <caption>Pay against the honest benchmark, 8 honest miners and 6 attackers</caption>
+          <thead><tr><th scope="col">Scoring code</th><th scope="col">Copycat miner</th><th scope="col">Sybil ring of 3</th><th scope="col">Junk miners</th></tr></thead>
+          <tbody>
+            <tr data-example="precog_subnet"><th scope="row">Precog: price forecasts</th><td>3.91 vs 2.06, profits</td><td>5.58 vs 2.06, profits</td><td>0.95 vs 2.06, contained</td></tr>
+            <tr data-example="synth_subnet"><th scope="row">Synth: forecast distributions</th><td>2.34 vs 2.54, profits</td><td>7.63 vs 2.54, profits</td><td>0.00 vs 2.54, contained</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="panel-note">This tests one round of scoring code on its own. It is not a finding about the live subnets: whether a
+        miner can read another's answer in time, and any other defence they run, is outside it.</p>
+      <pre class="term cmdline" tabindex="0" aria-label="Public subnet command">$ crucible run examples/precog_subnet/scenario.toml</pre>
+    </div>
+  </section>
+  <section id="chain">
+    <div class="wrap">
+      <h2>Checked on a real chain</h2>
+      <p class="lede">The chain command registers the same agents as real neurons on a local subtensor chain, gives the
+        validators real stake, and lets the chain's own epoch decide who is paid.
+        The figures below were recorded on a local development chain on 10 December 2026 and measured again, with the same results, on 14 December 2026. This page does not read a chain.</p>
+      <div class="table-wrap" role="region" aria-label="Recorded chain results" tabindex="0">
+        <table>
+          <caption>Weak subnet, 14 miners and 6 validators, 6 epochs per run</caption>
+          <thead><tr><th scope="col">Bond rule</th><th scope="col">Verdicts the same</th><th scope="col">Model against the chain, worst epoch</th><th scope="col">Weight copier's pay, offline / chain</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Classic Yuma</th><td>5 of 5</td><td>0.01%</td><td>0.497 / 0.497</td></tr>
+            <tr><th scope="row">Yuma 3</th><td>5 of 5</td><td>0.01%</td><td>0.513 / 0.513</td></tr>
+            <tr><th scope="row">Yuma 3 with liquid alpha</th><td>5 of 5</td><td>0.01%</td><td>0.535 / 0.540</td></tr>
+            <tr><th scope="row">Yuma 3 with liquid alpha, no bonds penalty</th><td>5 of 5</td><td>0.01%</td><td>0.565 / 0.565, and it profits</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="limits">
+        <div><h3>Does the verdict survive a real chain?</h3><ul>
+          <li>The offline figure is the model's prediction from the scenario file.</li>
+          <li>The chain figure comes from the chain's own incentive and dividends.</li></ul></div>
+        <div><h3>Is the model right?</h3><ul>
+          <li>Each epoch the model is run again on the stake and weights the chain stored.</li>
+          <li>The percentage is the share of pay that goes to different neurons, at its worst epoch.</li></ul></div>
+      </div>
+      <pre class="term cmdline" tabindex="0" aria-label="Chain command">$ crucible chain examples/weak_subnet/scenario.toml --epochs 6</pre>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">Crucible · offline model of Yuma Consensus, checked against a local chain · served from this machine on 127.0.0.1 · MIT licence</div>
+</footer>
+
+<div class="pal" id="pal" role="dialog" aria-modal="true" aria-label="Command palette" hidden>
+  <div class="pal-box">
+    <input class="pal-input" id="pal-input" type="text" role="combobox" aria-controls="pal-list" aria-expanded="true"
+           aria-autocomplete="list" aria-label="Type a command" placeholder="Type a command…" autocomplete="off">
+    <ul class="pal-list" id="pal-list" role="listbox" aria-label="Commands"></ul>
+  </div>
+</div>
+</body>
+</html>

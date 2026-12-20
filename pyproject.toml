@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crucible-subnet"
+version = "0.1.0"
+description = "Adversarial test bench for Bittensor subnet incentive mechanisms."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+chain = ["bittensor>=11.3"]
+dev = ["ruff==0.17.7", "mypy==2.4.1", "build==1.6.1", "coverage==7.18.0"]
+
+[project.scripts]
+crucible = "crucible.cli:main"
+
+[tool.setuptools]
+packages = ["crucible", "crucible.web"]   # web/ holds the page's files, not Python
+
+[tool.setuptools.package-data]
+"crucible.web" = ["*.html", "*.css", "*.js", "*.svg"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 160
+
+[tool.ruff.lint]
+# Errors and likely bugs (pyflakes, pycodestyle errors, bugbear), modern syntax, and security checks.
+select = ["E4", "E7", "E9", "F", "W", "B", "UP", "S"]
+ignore = [
+    "S101",   # tests use assert
+    "S311",   # numpy RNG is for simulation, not security
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S603", "S607", "S104", "S108"]   # tests start node and local servers on purpose
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+files = ["crucible"]

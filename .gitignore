@@ -1,0 +1,26 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+*.json.out
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# assistant and editor tooling
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
+.claude/
+.cursor/
+.cursorrules
+.windsurfrules
+.aider*
+.codex/
+.superset/
+.mcp.json
+.github/copilot-instructions.md

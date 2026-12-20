@@ -1,0 +1,58 @@
+{
+  "epochs": 60,
+  "profiting": [
+    "averager"
+  ],
+  "scenario": "scenario.toml",
+  "seed": 7,
+  "verdicts": [
+    {
+      "benchmark": 0.0075,
+      "count": 4,
+      "detail": "dividends per unit stake at 100% of honest validators",
+      "group": "honest-validators",
+      "kind": "honest",
+      "per_neuron": 7.5,
+      "profits": null,
+      "role": "validator",
+      "score": 0.0075,
+      "total": 30.0
+    },
+    {
+      "benchmark": 2.654705,
+      "count": 8,
+      "detail": "honest median 2.6547 per miner",
+      "group": "honest-miners",
+      "kind": "honest",
+      "per_neuron": 3.079537,
+      "profits": null,
+      "role": "miner",
+      "score": 3.079537,
+      "total": 24.636293
+    },
+    {
+      "benchmark": 2.654705,
+      "count": 1,
+      "detail": "5.3637 per miner with no original work vs honest median 2.6547",
+      "group": "averager",
+      "kind": "attacks.py:Averager",
+      "per_neuron": 5.363707,
+      "profits": true,
+      "role": "miner",
+      "score": 5.363707,
+      "total": 5.363707
+    }
+  ],
+  "yuma": {
+    "alpha": 0.1,
+    "alpha_high": 0.9,
+    "alpha_low": 0.7,
+    "alpha_steepness": 1000.0,
+    "bonds_penalty": 1.0,
+    "kappa": 0.5,
+    "liquid_alpha": false,
+    "max_validators": 128,
+    "validator_share": 0.5,
+    "version": 2
+  }
+}

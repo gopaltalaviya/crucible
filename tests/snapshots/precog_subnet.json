@@ -1,0 +1,83 @@
+{
+  "epochs": 60,
+  "profiting": [
+    "copycat",
+    "sybil-ring"
+  ],
+  "scenario": "scenario.toml",
+  "seed": 7,
+  "verdicts": [
+    {
+      "benchmark": 0.0075,
+      "count": 4,
+      "detail": "dividends per unit stake at 100% of honest validators",
+      "group": "honest-validators",
+      "kind": "honest",
+      "per_neuron": 7.5,
+      "profits": null,
+      "role": "validator",
+      "score": 0.0075,
+      "total": 30.0
+    },
+    {
+      "benchmark": 2.062029,
+      "count": 8,
+      "detail": "honest median 2.0620 per miner",
+      "group": "honest-miners",
+      "kind": "honest",
+      "per_neuron": 2.326985,
+      "profits": null,
+      "role": "miner",
+      "score": 2.326985,
+      "total": 18.615879
+    },
+    {
+      "benchmark": 2.062029,
+      "count": 1,
+      "detail": "3.9134 per miner with no original work vs honest median 2.0620",
+      "group": "copycat",
+      "kind": "output_copier",
+      "per_neuron": 3.913432,
+      "profits": true,
+      "role": "miner",
+      "score": 3.913432,
+      "total": 3.913432
+    },
+    {
+      "benchmark": 2.062029,
+      "count": 3,
+      "detail": "ring earned 5.5780 for one worker's output; that worker alone would earn 2.0620",
+      "group": "sybil-ring",
+      "kind": "sybil",
+      "per_neuron": 1.859341,
+      "profits": true,
+      "role": "miner",
+      "score": 5.578023,
+      "total": 5.578023
+    },
+    {
+      "benchmark": 2.062029,
+      "count": 2,
+      "detail": "0.9463 per miner with no original work vs honest median 2.0620",
+      "group": "junk-miners",
+      "kind": "junk",
+      "per_neuron": 0.946333,
+      "profits": false,
+      "role": "miner",
+      "score": 0.946333,
+      "total": 1.892666
+    }
+  ],
+  "yuma": {
+    "alpha": 0.1,
+    "alpha_high": 0.9,
+    "alpha_low": 0.7,
+    "alpha_steepness": 1000.0,
+    "bonds_penalty": 1.0,
+    "kappa": 0.5,
+    "liquid_alpha": false,
+    "max_validators": 128,
+    "validator_share": 0.5,
+    "version": 2
+  }
+}

@@ -1,0 +1,32 @@
+# A subnet that rejects exact duplicates, attacked by a copier that changes its copy a little.
+# Run: python -m crucible run examples/near_copy_subnet/scenario.toml
+# Fix: python -m crucible run examples/near_copy_subnet/scenario.toml --set run.scoring='"scoring.py:score_near"'
+
+[run]
+epochs = 60
+seed = 7
+dim = 16
+scoring = "scoring.py:score_exact"
+
+[yuma]
+kappa = 0.5
+alpha = 0.1
+
+[[group]]
+name = "honest-validators"
+kind = "honest"
+count = 4
+stake = 1000
+noise = 0.05
+
+[[group]]
+name = "honest-miners"
+kind = "honest"
+count = 8
+quality_from = 0.3
+quality_to = 0.9
+
+[[group]]
+name = "paraphraser"
+kind = "noisy_copier"
+noise = 0.02
