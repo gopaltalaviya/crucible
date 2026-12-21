@@ -12,13 +12,30 @@ const PRESETS = ['p-collude', 'p-late2', 'p-late3', 'p-deal', 'p-near', 'p-fixed
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const profile = mkdtempSync(join(tmpdir(), 'crucible-e2e-'));
 const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-  '--no-first-run', '--no-default-browser-check', '--disable-extensions', 'about:blank'], { stdio: 'ignore' });
+  '--no-first-run', '--no-default-browser-check', '--disable-extensions', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+let chromeExit = null;   // set if Chrome stops (or cannot start) before we are done
+let chromeErr = '';      // the tail of Chrome's stderr, for the error message
+chrome.on('exit', (code, signal) => { chromeExit = signal || code; });
+chrome.on('error', (e) => { chromeExit = e.code || e.message; });
+chrome.stderr.on('data', (d) => { chromeErr = (chromeErr + d).slice(-1500); });
+
+// Chrome writes the port on the first line of this file once it listens. A cold CI runner can take well over
+// 10 s, and the file can be seen before its first line is complete, so wait for a whole number.
+async function devToolsPort() {
+  const portFile = join(profile, 'DevToolsActivePort');
+  for (let i = 0; i < 240 && chromeExit === null; i++) {   // up to 30 s
+    if (existsSync(portFile)) {
+      const lines = readFileSync(portFile, 'utf8').split('\n');
+      if (lines.length > 1 && /^\d+$/.test(lines[0].trim())) return lines[0].trim();
+    }
+    await sleep(125);
+  }
+  const why = chromeExit === null ? 'within 30 s' : `before it exited (${chromeExit})`;
+  throw new Error(`Chrome did not open its DevTools port ${why}\n${chromeErr}`);
+}
 
 async function main() {
-  const portFile = join(profile, 'DevToolsActivePort');
-  for (let i = 0; i < 80 && !existsSync(portFile); i++) await sleep(125);
-  if (!existsSync(portFile)) throw new Error('Chrome did not open its DevTools port');
-  const port = readFileSync(portFile, 'utf8').split('\n')[0].trim();
+  const port = await devToolsPort();
   const target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page');
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.addEventListener('open', resolve); ws.addEventListener('error', reject); });
