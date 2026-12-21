@@ -67,7 +67,10 @@ benchmark and its pay in every epoch. A scenario can be given as its file or as 
 
 ```
 crucible serve            # http://127.0.0.1:8770/
+crucible serve --port 0   # any free port; the address is printed
 ```
+
+If the port is taken, `serve` says so in one line and exits 2.
 
 A local page over three of the bundled example subnets: real terminal, JSON, sweep and CI output, and a
 simulator. The simulator has ready-made attacks (a colluder taking over, a late joiner under each bond rule,
@@ -87,7 +90,7 @@ fails the job if any attack profits:
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: gopaltalaviya/crucible@v0.1.1
+- uses: gopaltalaviya/crucible@v0.1.2
   with:
     scenario: crucible/scenario.toml
 - uses: actions/upload-artifact@v4

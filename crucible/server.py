@@ -372,7 +372,11 @@ def make_server(host: str = "127.0.0.1", port: int = 8770) -> ThreadingHTTPServe
 
 
 def serve(port: int = 8770) -> None:
-    httpd = make_server(port=port)
+    serve_until_stopped(make_server(port=port))
+
+
+def serve_until_stopped(httpd: ThreadingHTTPServer) -> None:
+    """Serve an already bound server until Ctrl+C, then close it."""
     print(f"Crucible on http://127.0.0.1:{httpd.server_address[1]}/  (Ctrl+C to stop)")
     try:
         httpd.serve_forever()

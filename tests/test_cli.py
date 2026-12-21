@@ -72,6 +72,31 @@ class CliTest(unittest.TestCase):
             self.assertEqual(code, 2, argv)
             self.assertTrue(err.startswith("crucible: "), err)
 
+    def test_serve_on_a_busy_port_exits_2_with_one_line(self):
+        import socket
+        busy = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen(1)
+            port = busy.getsockname()[1]
+            code, out, err = call("serve", "--port", str(port))
+        finally:
+            busy.close()
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertTrue(err.startswith("crucible: "), err)
+        self.assertIn(f"127.0.0.1:{port}", err)
+        self.assertIn("--port", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(err.count("\n"), 1, err)
+
+    def test_serve_rejects_a_port_outside_the_valid_range(self):
+        for port in ("-1", "65536"):
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as cm:
+                main(["serve", "--port", port])
+            self.assertEqual(cm.exception.code, 2, port)
+            self.assertIn("0 to 65535", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

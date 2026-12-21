@@ -120,9 +120,26 @@ def cmd_chain(args) -> int:
     return 1 if args.fail_on_mismatch and not result.agrees else 0
 
 
+def _port(text: str) -> int:
+    try:
+        port = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a port number: {text!r}") from None
+    if not 0 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"port must be 0 to 65535, got {port}")
+    return port
+
+
 def cmd_serve(args) -> int:
-    from .server import serve
-    serve(port=args.port)
+    from .server import make_server, serve_until_stopped
+    try:
+        httpd = make_server(port=args.port)
+    except OSError as e:   # bind failed: port in use, or not allowed
+        reason = e.strerror or str(e)
+        print(f"crucible: cannot listen on 127.0.0.1:{args.port}: {reason}. "
+              "Is another server using it? Pick another with --port.", file=sys.stderr)
+        return 2
+    serve_until_stopped(httpd)
     return 0
 
 
@@ -177,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="exit 1 if a verdict differs or the model is outside tolerance of the chain")
     c.set_defaults(func=cmd_chain)
     w = sub.add_parser("serve", help="open the web app on 127.0.0.1")
-    w.add_argument("--port", type=int, default=8770)
+    w.add_argument("--port", type=_port, default=8770, help="0 to 65535; 0 picks a free port (default 8770)")
     w.set_defaults(func=cmd_serve)
     args = p.parse_args(argv)
     try:
