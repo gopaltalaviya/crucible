@@ -9,7 +9,10 @@
     if (text !== undefined && text !== null) n.textContent = String(text);
     return n;
   };
-  const fmt4 = (x) => (Number.isFinite(x) ? x.toFixed(4) : '–');
+  // four significant digits: validator scores (dividends per unit of stake) can be far below 0.0001
+  const fmtSig = (x) => (Number.isFinite(x) ? String(Number(x.toPrecision(4))) : '–');
+  // a self-dealer's score is its miners' pay, not dividends per unit of stake: it gets its own scale
+  const unitOf = (v) => (v.kind === 'self_dealer' ? 'self_dealer' : v.role);
 
   // ---- theme -----------------------------------------------------------------------------
   const themeBtn = $('theme');
@@ -300,7 +303,7 @@
     const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.dataset.group));
     const styles = lineStyles(report);
     const scale = {};
-    report.verdicts.forEach((v) => { scale[v.role] = Math.max(scale[v.role] || 0, v.score, v.benchmark); });
+    report.verdicts.forEach((v) => { scale[unitOf(v)] = Math.max(scale[unitOf(v)] || 0, v.score, v.benchmark); });
     const items = report.verdicts.map((v) => {
       const cls = classOf(v);
       const word = v.profits === null ? 'Benchmark' : v.profits ? 'Profits' : 'Contained';
@@ -315,12 +318,12 @@
       const meter = el('div', 'meter');
       const fill = el('div', 'fill');
       const tick = el('div', 'tick');
-      const max = scale[v.role] || 1;
+      const max = scale[unitOf(v)] || 1;
       tick.style.left = `${Math.min(100, (100 * v.benchmark) / max).toFixed(2)}%`;
       meter.append(fill, tick);
       meter.setAttribute('aria-hidden', 'true');
       s.append(meter);
-      d.append(s, el('p', 'detail', `score ${fmt4(v.score)} · benchmark ${fmt4(v.benchmark)} · ${v.detail}`));
+      d.append(s, el('p', 'detail', `score ${fmtSig(v.score)} · benchmark ${fmtSig(v.benchmark)} · ${v.detail}`));
       d.addEventListener('mouseenter', () => highlight(v.group));
       d.addEventListener('mouseleave', () => highlight(null));
       d.addEventListener('focusin', () => highlight(v.group));

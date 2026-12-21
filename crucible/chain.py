@@ -161,6 +161,14 @@ class ChainResult:
         return not self.disagreements and self.model_holds
 
 
+OUTSIDE_STAKE_WARNING = 0.10   # above this share, the subnet the chain ran is no longer quite the scenario
+
+
+def epoch_timeout(tempo: int, block_time: float) -> float:
+    """Seconds to wait for one epoch: two full tempos and a margin, never less than ten minutes."""
+    return max(600.0, 2 * tempo * block_time + 60.0)
+
+
 def check_endpoint(endpoint: str) -> str:
     """Only a loopback address, written as an address. Returns the endpoint rebuilt from its parts,
     so nothing the check did not look at (a name to resolve, a user, a path, a fragment) reaches the SDK."""
@@ -293,6 +301,7 @@ def _run(scenario: Scenario, world: World, backend: Backend, epochs: int, tempo:
 
     miner_total, validator_total = np.zeros(n_m), np.zeros(n_v)
     stake_seen = np.zeros(n_v)
+    validator_history: list[np.ndarray] = []   # per-epoch validator pay, so a late joiner is measured on its epochs
     gaps, bonds = [], None
     for t in range(epochs):
         # Dividends are staked, which moves the validators away from the scenario's proportions. What each
@@ -354,10 +363,12 @@ def _run(scenario: Scenario, world: World, backend: Backend, epochs: int, tempo:
         world.reveal(after.consensus[miner_uids], after.incentive[miner_uids])
         if after.incentive.sum() + after.dividends.sum() <= 1e-12:
             # Nobody earned anything: the chain pays the whole emission by the stake going into the epoch.
-            validator_total += before.stake[validator_uids] / before.stake.sum()
+            paid = before.stake[validator_uids] / before.stake.sum()
         else:
             miner_total += (1 - settings.validator_share) * after.incentive[miner_uids]
-            validator_total += settings.validator_share * after.dividends[validator_uids]
+            paid = settings.validator_share * after.dividends[validator_uids]
+        validator_total += paid
+        validator_history.append(paid)
         stake_seen += before.stake[validator_uids]
         log(f"epoch {t + 1}/{epochs}: model within {max(gap.incentive, gap.dividends):.2%} of the chain")
         before = after
@@ -365,7 +376,8 @@ def _run(scenario: Scenario, world: World, backend: Backend, epochs: int, tempo:
     on_chain = RunResult(
         scenario=scenario, epochs=epochs, miner_groups=world.miner_groups, validator_groups=world.validator_groups,
         validator_stake=stake_seen / epochs, miner_total=miner_total, validator_total=validator_total,
-        honest_quality=world.honest_quality(), first_outputs=world.first_outputs, last=None)
+        honest_quality=world.honest_quality(), first_outputs=world.first_outputs, last=None,
+        validator_history=np.array(validator_history))
     chain_v, offline_v = verdicts(on_chain), verdicts(run(scenario))
     disagreements = [c.group for c, o in zip(chain_v, offline_v, strict=True) if c.profits != o.profits]
     return ChainResult(
@@ -411,6 +423,16 @@ def format_chain(r: ChainResult) -> str:
         "The offline and chain columns are shares of emission over the run: the model's, and the chain's own "
         "incentive and dividends split as the scenario splits them. They are not token amounts.",
     ]
+    if r.outside_stake > OUTSIDE_STAKE_WARNING:
+        lines.append(f"WARNING: {r.outside_stake:.2%} of stake was held outside the scenario's validators at some epoch "
+                     "(miner pay is staked, and a shallow pool or --no-rebalance lets it grow), so the chain ran a "
+                     "different subnet from the scenario. The model check above still holds on the chain's own stake.")
+    if any(o.kind == "self_dealer" for o in r.offline):
+        lines.append("Note: self-dealing is judged against the model's honest baseline (the same run with that "
+                     "validator scoring honestly), not a second chain run; it is sound while the model holds.")
+    if any(o.kind == "sybil" for o in r.offline):
+        lines.append("Note: a sybil ring's fair pay is the model's run with the ring cut to one member, not a "
+                     "second chain run; it is sound while the model holds.")
     return "\n".join(lines)
 
 
@@ -436,6 +458,8 @@ class SubtensorBackend(Backend):
         self.restore: list[tuple[str, Callable[[], object]]] = []   # chain-wide settings to put back
 
     budget: int | None = None    # rao this run may spend on stake; set at the first buy
+    block_time = 12.0            # read at connect
+    epoch_seconds = 600.0        # set from the tempo when the subnet is created
     spent = 0
 
     def connect(self) -> dict:
@@ -464,7 +488,8 @@ class SubtensorBackend(Backend):
                              f"sudo key {'is' if sudo == ALICE else 'is not'} the development key); chain mode will not touch it")
         self.alice = Keypair.create_from_uri("//Alice")
         self.tag = f"{self.sub.block}-{int(time.time())}"
-        return {"endpoint": self.endpoint, "block_time": float(self.sub.block_time())}
+        self.block_time = float(self.sub.block_time())
+        return {"endpoint": self.endpoint, "block_time": self.block_time}
 
     def _ok(self, what: str, result) -> None:
         if not getattr(result, "success", False):
@@ -479,6 +504,7 @@ class SubtensorBackend(Backend):
 
     def create_subnet(self, settings: Settings) -> int:
         bt, admin = self.bt, self.calls.AdminUtils
+        self.epoch_seconds = epoch_timeout(settings.tempo, self.block_time)
         self.owner = self.Keypair.create_from_uri(f"//crucible//{self.tag}//owner")
         before = {s.netuid for s in self.sub.read("subnets")}
         self._ok("creating the subnet", self.sub.execute(
@@ -584,7 +610,7 @@ class SubtensorBackend(Backend):
         return int(self.sub.read("epoch_status", netuid=netuid)["last_epoch_block"])
 
     def wait_epoch(self, netuid: int) -> int:
-        return int(self.sub.wait_for_epoch(netuid, timeout=600).block)
+        return int(self.sub.wait_for_epoch(netuid, timeout=self.epoch_seconds).block)
 
     def snapshot(self, netuid: int) -> Snapshot:
         mg = self.sub.subnets.metagraph(netuid, commitments=False)

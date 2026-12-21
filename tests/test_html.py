@@ -211,5 +211,42 @@ class HtmlReportTest(unittest.TestCase):
         self.assertIn('points="198.0,8.0"', html)
 
 
+
+class AuditDisplayTest(unittest.TestCase):
+    """Display defects found in the audit: the page must not hide what the model computed."""
+
+    def validator(self, group, kind, score, benchmark, profits):
+        return {"group": group, "role": "validator", "kind": kind, "count": 1, "total": 1.0, "per_neuron": 1.0,
+                "benchmark": benchmark, "score": score, "profits": profits, "detail": "x"}
+
+    def test_small_validator_scores_keep_their_digits(self):
+        # dividends per unit stake at 1,000,000 stake are about 5e-7: four decimals printed 0.0000
+        page = render_html(sample(verdicts=[self.validator("copy", "weight_copier", 5.6e-7, 6.1e-7, True)]))
+        self.assertNotIn("score 0.0000", page)
+        self.assertIn("score 5.6e-07", page)
+        self.assertIn("score 0.4 ·", render_html(sample()))   # ordinary values stay short
+
+    def test_a_self_dealer_does_not_flatten_the_other_validator_bars(self):
+        # its score is its miners' pay (about 1.5), not dividends per stake (about 0.003)
+        page = render_html(sample(verdicts=[
+            self.validator("honest-validators", "honest", 0.0026, 0.0026, None),
+            self.validator("copy", "weight_copier", 0.0025, 0.0026, True),
+            self.validator("dealer", "self_dealer", 1.546, 1.4, False)]))
+        widths = [float(w) for w in re.findall(r'class="fill" x="0" y="2" height="10" width="([\d.]+)"', page)]
+        self.assertEqual(widths[0], 100.0)
+        self.assertGreater(widths[1], 90.0)
+
+    def test_an_unset_setting_is_not_printed_as_none(self):
+        data = sample()
+        data["yuma"] = dict(data["yuma"], bonds_penalty=None)
+        self.assertNotIn("None", render_html(data))
+
+    def test_a_long_group_name_stays_apart_from_its_role(self):
+        from crucible.report import Verdict, format_table
+        v = Verdict("a-very-long-group-name-here", "miner", "junk", 1, 0.1, 0.1, 0.3, False, "x", 0.1)
+        row = format_table([v]).splitlines()[2]
+        self.assertRegex(row, r"\S\s+miner\s")
+
+
 if __name__ == "__main__":
     unittest.main()

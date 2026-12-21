@@ -42,6 +42,15 @@ class ValidationTest(unittest.TestCase):
         group(raw, "copycat")["count"] = 0
         self.rejects(raw, r"count must be an integer in \[1, 4096\]")
 
+    def test_the_total_number_of_neurons_is_bounded(self):
+        # each group may hold 4096, but twenty such groups would exhaust memory
+        raw = weak_raw()
+        group(raw, "copycat")["count"] = 4096
+        self.rejects(raw, r"at most 4096 neurons in all")
+        raw = weak_raw()
+        group(raw, "copycat")["count"] = 4096 - sum(g.get("count", 1) for g in raw["group"] if g["name"] != "copycat")
+        self.assertEqual(sum(g.count for g in build(raw, WEAK).groups), 4096)
+
     def test_scoring_must_name_a_file_and_a_function(self):
         for ref in ("scoring.py", "scoring.py:", ":score", ""):
             raw = weak_raw()

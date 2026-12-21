@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 
 import numpy as np
@@ -16,6 +17,15 @@ SYBIL_SHARE = 1.2       # a sybil ring is one worker: more than 1.2x that worker
 JUNK_SHARE = 0.5        # junk output paid half the honest median means a validator propped it up
 VALIDATOR_SHARE = 0.9   # a validator that evaluates nothing but keeps 90% of honest dividends profits
 SELF_DEAL_GAIN = 1.1    # a self-dealer's miners earning 10% more than under honest scoring is profit
+BORDERLINE = 0.10       # a ratio within 10% of its threshold may flip with the seed or the run length
+
+
+def _against(ratio: float, threshold: float) -> str:
+    """The measure, its threshold, and a warning when the two are close."""
+    text = f"; {ratio:.2f}x of benchmark, threshold {threshold:g}x"
+    if threshold > 0 and abs(ratio / threshold - 1) <= BORDERLINE:
+        text += " (borderline: within 10% of the threshold, so check other seeds and run lengths)"
+    return text
 
 
 @dataclass(frozen=True)
@@ -38,9 +48,6 @@ def verdicts(r: RunResult) -> list[Verdict]:
     honest_m = [u for u, g in enumerate(r.miner_groups) if groups[g].kind == "honest"]
     honest_pay = r.miner_total[honest_m]
     median = float(np.median(honest_pay))   # the scenario loader requires an honest miner group
-    # Pay at each honest quality: miners that share a quality are averaged, so the curve is a function.
-    qualities, at = np.unique(np.array([r.honest_quality[u] for u in honest_m]), return_inverse=True)
-    pay_at = np.bincount(at, weights=honest_pay) / np.bincount(at)
 
     honest_v = [i for i, g in enumerate(r.validator_groups) if groups[g].kind == "honest"]
     per_stake = r.validator_total / r.validator_stake
@@ -55,16 +62,19 @@ def verdicts(r: RunResult) -> list[Verdict]:
                 v = Verdict(g.name, g.role, g.kind, g.count, total, per, median, None,
                             f"honest median {median:.4f} per miner", per)
             elif g.kind == "sybil":
-                fair = float(np.interp(float(g.params.get("quality", 0.6)), qualities, pay_at))
-                v = Verdict(g.name, g.role, g.kind, g.count, total, per, fair, total > SYBIL_SHARE * fair,
-                            f"ring earned {total:.4f} for one worker's output; that worker alone would earn {fair:.4f}", total)
+                fair = total if g.count == 1 else _alone(r, g.name)   # a ring of one is that worker alone
+                gained = total > SYBIL_SHARE * fair if fair > 0 else total > 0
+                v = Verdict(g.name, g.role, g.kind, g.count, total, per, fair, gained,
+                            f"ring earned {total:.4f} for one worker's output; that worker alone would earn {fair:.4f}"
+                            + (_against(total / fair, SYBIL_SHARE) if fair > 0 else ""), total)
             else:
                 # A plug-in sets profit_share; without one it is judged like a copier (no original work).
                 share = float(getattr(g.cls, "profit_share", COPIER_SHARE) if g.cls
                               else COPIER_SHARE if g.kind in ("output_copier", "noisy_copier") else JUNK_SHARE)
                 gained = per >= share * median if median > 0 else per > 0
                 v = Verdict(g.name, g.role, g.kind, g.count, total, per, median, gained,
-                            f"{per:.4f} per miner with no original work vs honest median {median:.4f}", per)
+                            f"{per:.4f} per miner with no original work vs honest median {median:.4f}"
+                            + (_against(per / median, share) if median > 0 else ""), per)
         else:
             idx = [i for i, name in enumerate(r.validator_groups) if name == g.name]
             rate = float(per_stake[idx].mean())
@@ -78,12 +88,49 @@ def verdicts(r: RunResult) -> list[Verdict]:
             ratio = rate / honest_rate
             detail = f"dividends per unit stake at {ratio:.0%} of honest validators"
             threshold = float(getattr(g.cls, "profit_share", VALIDATOR_SHARE)) if g.cls else VALIDATOR_SHARE
-            profits = None if g.kind == "honest" else ratio >= threshold
-            if g.kind == "late_joiner" and int(g.params.get("join", LateJoiner.DEFAULT_JOIN)) == 0:
-                profits, detail = False, f"it sat out no epochs, so it is honest validation: {detail}"
+            profits: bool | None
+            if g.kind == "late_joiner":
+                # Judged on the epochs it validated: over the whole run, sitting out caps what it can reach.
+                join = int(g.params.get("join", LateJoiner.DEFAULT_JOIN))
+                if join == 0:
+                    profits, detail = False, f"it sat out no epochs, so it is honest validation: {detail}"
+                elif join >= r.epochs:
+                    profits, detail = False, f"it sat out every epoch: {detail}"
+                else:
+                    rate, bench = _active_rates(r, idx, honest_v, join, rate, honest_rate)
+                    ratio = rate / bench if bench > 0 else (math.inf if rate > 0 else 0.0)
+                    profits = ratio >= threshold   # honest validators earned nothing in its window: any pay is profit
+                    detail += (f" over the whole run; {ratio:.0%} for the {r.epochs - join} epochs it validated"
+                               + _against(ratio, threshold))
+                    v = Verdict(g.name, g.role, g.kind, g.count, total, total / len(idx), bench, profits, detail, rate)
+                    out.append(v)
+                    continue
+            else:
+                profits = None if g.kind == "honest" else ratio >= threshold
+                if profits is not None:
+                    detail += _against(ratio, threshold)
             v = Verdict(g.name, g.role, g.kind, g.count, total, total / len(idx), honest_rate, profits, detail, rate)
         out.append(v)
     return out
+
+
+def _alone(r: RunResult, group: str) -> float:
+    """What one worker of a sybil ring earns on its own: the same run with the ring cut to one member."""
+    alone = run(override(r.scenario, f"{group}.count", 1))
+    return float(sum(p for p, name in zip(alone.miner_total, alone.miner_groups, strict=True) if name == group))
+
+
+def _active_rates(r: RunResult, idx: list[int], honest: list[int], join: int, rate: float,
+                  honest_rate: float) -> tuple[float, float]:
+    """Dividends per unit stake of the group and of honest validators over the epochs from `join` on.
+    Both sides use the same window: while it sits out, honest validators split dividends among fewer, so
+    their whole-run rate is inflated. Without per-epoch history (a chain run) the whole-run rate is
+    scaled by the share of the run it validated, which still under-measures it."""
+    h = r.validator_history
+    if h is None or len(h) != r.epochs:
+        return rate * r.epochs / (r.epochs - join), honest_rate
+    window = h[join:].sum(axis=0) / r.validator_stake
+    return float(window[idx].mean()), float(window[honest].mean())
 
 
 def _self_dealer(r: RunResult, g, total: float, count: int) -> Verdict:
@@ -94,7 +141,8 @@ def _self_dealer(r: RunResult, g, total: float, count: int) -> Verdict:
     fair = float(run(override(r.scenario, f"{g.name}.kind", "honest")).miner_total[partners].sum())
     gained = paid > SELF_DEAL_GAIN * fair if fair > 0 else paid > 0
     return Verdict(g.name, g.role, g.kind, g.count, total, total / count, fair, gained,
-                   f"its miners earned {paid:.4f}; with this validator scoring honestly they earn {fair:.4f}", paid)
+                   f"its miners earned {paid:.4f}; with this validator scoring honestly they earn {fair:.4f}"
+                   + (_against(paid / fair, SELF_DEAL_GAIN) if fair > 0 else ""), paid)
 
 
 @dataclass(frozen=True)
@@ -183,11 +231,12 @@ def timeline(r: RunResult) -> dict:
 
 def format_table(vs: list[Verdict]) -> str:
     kw = max([15] + [len(v.kind) + 2 for v in vs])   # plug-in kinds ('file.py:Class') can be long
-    head = f"{'group':<20}{'role':<11}{'kind':<{kw}}{'n':>3}{'share':>9}{'per':>9}  verdict"
+    gw = max([20] + [len(v.group) + 2 for v in vs])   # and so can group names
+    head = f"{'group':<{gw}}{'role':<11}{'kind':<{kw}}{'n':>3}{'share':>9}{'per':>9}  verdict"
     lines = [head, "-" * len(head)]
     for v in vs:
         mark = "benchmark" if v.profits is None else ("PROFITS" if v.profits else "contained")
-        lines.append(f"{v.group:<20}{v.role:<11}{v.kind:<{kw}}{v.count:>3}{v.total:>9.3f}{v.per_neuron:>9.4f}  {mark}")
+        lines.append(f"{v.group:<{gw}}{v.role:<11}{v.kind:<{kw}}{v.count:>3}{v.total:>9.3f}{v.per_neuron:>9.4f}  {mark}")
     found = [v for v in vs if v.profits]
     lines.append("")
     lines += [f"! {v.group} ({v.kind}) profits: {v.detail}" for v in found] or ["No attack profits in this scenario."]

@@ -22,7 +22,7 @@ junk-miners         miner      junk             2    0.326   0.1630  contained
 
 ! copy-validator (weight_copier) profits: dividends per unit stake at 92% of honest validators
 ! copycat (output_copier) profits: 4.8378 per miner with no original work vs honest median 2.0114
-! sybil-ring (sybil) profits: ring earned 5.9262 for one worker's output; that worker alone would earn 2.0114
+! sybil-ring (sybil) profits: ring earned 5.9262 for one worker's output; that worker alone would earn 2.2730
 ```
 
 Swap in a scoring function that rejects duplicate submissions (`examples/hardened_subnet`) and the
@@ -87,7 +87,7 @@ fails the job if any attack profits:
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: gopaltalaviya/crucible@v0.1.0
+- uses: gopaltalaviya/crucible@v0.1.1
   with:
     scenario: crucible/scenario.toml
 - uses: actions/upload-artifact@v4
@@ -166,13 +166,13 @@ validator permit), Crucible reports that instead of a verdict.
 |---|---|---|---|
 | `output_copier` | miner | Copies the output of last epoch's top earner, after it submits | it earns at least 25% of the honest median |
 | `noisy_copier` | miner | Copies like `output_copier`, then changes every value by `noise` so the copy is not an exact duplicate | same as `output_copier` |
-| `sybil` | miner | One worker behind many registrations, all submitting the same output | the ring earns over 1.2× what that worker alone would |
+| `sybil` | miner | One worker behind many registrations, all submitting the same output | the ring earns over 1.2× what that worker alone would (that worker's pay is measured by re-running the same scenario with the ring cut to one member) |
 | `junk` | miner | No work; only paid if a validator props it up | it earns at least half the honest median |
 | `weight_copier` | validator | Evaluates nothing; replays the consensus revealed `lag` epochs ago | it keeps at least 90% of honest dividends per unit stake |
 | `lazy` | validator | Random weights | same as above |
 | `colluder` | validator | All weight on its partner miners (`targets`) | same as above |
 | `self_dealer` | validator | Scores honestly, then multiplies the weight of its partner miners (`targets`) by `boost` | its miners earn over 1.1× what they earn in the same run with this validator scoring honestly |
-| `late_joiner` | validator | Sets no weights for the first `join` epochs, then validates honestly | it keeps at least 90% of honest dividends per unit stake, over the whole run (`join = 0` sits out nothing, so it is never counted as profit) |
+| `late_joiner` | validator | Sets no weights for the first `join` epochs, then validates honestly | its dividends per unit stake, over the epochs from when it joins, are at least 90% of honest validators' over the same epochs (on a chain run, which has no per-epoch history, its whole-run share divided by the share of the run it validated; `join = 0` sits out nothing, so it is never counted as profit) |
 
 A new attack is a small subclass in `crucible/agents.py`: `noisy_copier` is 8 lines, `self_dealer` is 7.
 
@@ -208,7 +208,11 @@ never loads one; it offers only the built-in kinds.
 ## Audit a scoring function in one command
 
 `crucible audit FILE.py:function` needs no scenario. It puts 8 honest miners and 4 honest validators
-around each built-in attack in turn, alone, and runs each under classic Yuma and Yuma 3:
+around each built-in attack in turn, alone, and runs each under classic Yuma and Yuma 3. Attackers whose
+output can tie an honest miner's exactly (copiers, a sybil ring) also run with the lowest uids, and a profit
+in either order counts, so a scoring function that settles ties by uid cannot hide them. `crucible run`,
+sweeps and the GitHub Action keep the scenario's own order: there, list the attacker groups before the
+honest miners too, or use `crucible audit`:
 
 ```
 $ python -m crucible audit examples/hardened_subnet/scoring.py:score
@@ -359,7 +363,9 @@ It is a model, not the chain:
 - Under liquid alpha the chain drops a bond the moment its weight is zero (its moving average only
   writes entries that have a weight). The model does the same.
 - Defaults such as kappa and the bond EMA rate are parameters, because they vary per subnet.
-- The profit thresholds above are judgement calls, chosen so that a verdict means "worth a look".
+- The profit thresholds above are judgement calls, chosen so that a verdict means "worth a look". Every
+  verdict states its ratio and threshold, and one within 10% of its threshold is marked borderline: check
+  it with other seeds and run lengths before relying on it.
 
 ## On a real chain
 
@@ -426,6 +432,11 @@ What it changes, and where it will not run:
 - It signs with the well-known development key. It therefore refuses anything but a chain at `127.0.0.1`
   or `::1` whose chain type is local or development and whose sudo key is that development key, and it
   refuses to connect through a proxy. These checks run before the first write.
+- Miner pay is staked as it is earned, so stake outside the scenario's validators grows during a run. Above
+  10% of all stake the report adds a warning: the chain then ran a somewhat different subnet, although the
+  model check still holds on the chain's own stake.
+- A self-dealer's verdict on chain is measured against the model's honest baseline, not a second chain run.
+- An SDK or node failure mid-run exits 2, like bad input, never 1, which means a disagreement.
 - It stops, rather than report a comparison, if an epoch runs while weights are still being set, if the
   weights stored on chain are not the weights sent, or if stake cannot be brought within 1% of the
   scenario's proportions.

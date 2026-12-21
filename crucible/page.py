@@ -8,7 +8,7 @@ from html import escape
 
 STYLE = """
 :root{--bg:#ffffff;--surface:#f3f4f6;--fg:#16181d;--muted:#4b5260;--accent:#9a3412;--bad:#b91c1c;--ok:#166534;
---line:#d4d7dd;--bar:#9ca3af;--r:10px;--gap:16px;color-scheme:light}
+--line:#d4d7dd;--bar:#6b7280;--r:10px;--gap:16px;color-scheme:light}
 :root[data-theme="dark"]{--bg:#0f1115;--surface:#1a1d23;--fg:#e8eaee;--muted:#a6adb9;--accent:#fb923c;--bad:#f87171;
 --ok:#4ade80;--line:#2c313a;--bar:#6b7280;color-scheme:dark}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0f1115;--surface:#1a1d23;--fg:#e8eaee;
@@ -90,6 +90,11 @@ def _status(profits) -> tuple[str, str]:
     return ("profits", "Profits") if profits else ("contained", "Contained")
 
 
+def _unit(v: dict) -> str:
+    """What a score is measured in: a self-dealer's is its miners' pay, not dividends per unit of stake."""
+    return "self_dealer" if v["kind"] == "self_dealer" else v["role"]
+
+
 def _bar(value: float, benchmark: float, scale: float) -> str:
     w = 0.0 if scale <= 0 else max(0.0, min(100.0, 100 * value / scale))
     t = 0.0 if scale <= 0 else max(0.0, min(100.0, 100 * benchmark / scale))
@@ -147,8 +152,8 @@ def render_html(data: dict, timeline: dict | None = None) -> str:
     attacks = [v for v in vs if v["profits"] is not None]
     profiting = [v for v in attacks if v["profits"]]
     scale: dict[str, float] = {}
-    for v in vs:  # miners and validators are measured in different units, so each role has its own scale
-        scale[v["role"]] = max(scale.get(v["role"], 0.0), float(v["score"]), float(v["benchmark"]))
+    for v in vs:  # miners and validators are measured in different units, so each has its own scale
+        scale[_unit(v)] = max(scale.get(_unit(v), 0.0), float(v["score"]), float(v["benchmark"]))
 
     styles = _styles(vs)
     rows = []
@@ -159,8 +164,8 @@ def render_html(data: dict, timeline: dict | None = None) -> str:
             f'<span class="name">{_e(v["group"])}</span>'
             f'<span class="kind">{_e(v["role"])} · {_e(v["kind"])} · {_e(v["count"])} neuron(s)</span>'
             f'<span class="tag {cls}">{word}</span></div>'
-            f'{_bar(float(v["score"]), float(v["benchmark"]), scale[v["role"]])}'
-            f'<div class="detail">score {float(v["score"]):.4f} · benchmark {float(v["benchmark"]):.4f}'
+            f'{_bar(float(v["score"]), float(v["benchmark"]), scale[_unit(v)])}'
+            f'<div class="detail">score {float(v["score"]):.4g} · benchmark {float(v["benchmark"]):.4g}'
             f' · {_e(v["detail"])}</div></li>')
 
     n = len(profiting)
@@ -174,7 +179,7 @@ def render_html(data: dict, timeline: dict | None = None) -> str:
         ("scenario", data.get("scenario")), ("epochs", data.get("epochs")), ("seed", data.get("seed")),
         ("kappa", y.get("kappa")), ("alpha", y.get("alpha")), ("bonds penalty", y.get("bonds_penalty")),
         ("bond rule", y.get("bond_rule") or (("Yuma 3 with liquid alpha" if y.get("liquid_alpha") else "Yuma 3")
-                                             if y.get("version") == 3 else "Classic Yuma"))))
+                                             if y.get("version") == 3 else "Classic Yuma"))) if val is not None)
     charts = ""
     if timeline:
         charts = (

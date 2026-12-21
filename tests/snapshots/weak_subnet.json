@@ -23,7 +23,7 @@
     {
       "benchmark": 0.006081,
       "count": 1,
-      "detail": "dividends per unit stake at 92% of honest validators",
+      "detail": "dividends per unit stake at 92% of honest validators; 0.92x of benchmark, threshold 0.9x (borderline: within 10% of the threshold, so check other seeds and run lengths)",
       "group": "copy-validator",
       "kind": "weight_copier",
       "per_neuron": 5.594682,
@@ -35,7 +35,7 @@
     {
       "benchmark": 0.006081,
       "count": 1,
-      "detail": "dividends per unit stake at 1% of honest validators",
+      "detail": "dividends per unit stake at 1% of honest validators; 0.01x of benchmark, threshold 0.9x",
       "group": "colluder",
       "kind": "colluder",
       "per_neuron": 0.079539,
@@ -59,7 +59,7 @@
     {
       "benchmark": 2.011354,
       "count": 1,
-      "detail": "4.8378 per miner with no original work vs honest median 2.0114",
+      "detail": "4.8378 per miner with no original work vs honest median 2.0114; 2.41x of benchmark, threshold 0.25x",
       "group": "copycat",
       "kind": "output_copier",
       "per_neuron": 4.837846,
@@ -69,9 +69,9 @@
       "total": 4.837846
     },
     {
-      "benchmark": 2.011354,
+      "benchmark": 2.273045,
       "count": 3,
-      "detail": "ring earned 5.9262 for one worker's output; that worker alone would earn 2.0114",
+      "detail": "ring earned 5.9262 for one worker's output; that worker alone would earn 2.2730; 2.61x of benchmark, threshold 1.2x",
       "group": "sybil-ring",
       "kind": "sybil",
       "per_neuron": 1.975385,
@@ -83,7 +83,7 @@
     {
       "benchmark": 2.011354,
       "count": 2,
-      "detail": "0.1630 per miner with no original work vs honest median 2.0114",
+      "detail": "0.1630 per miner with no original work vs honest median 2.0114; 0.08x of benchmark, threshold 0.5x",
       "group": "junk-miners",
       "kind": "junk",
       "per_neuron": 0.162964,

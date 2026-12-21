@@ -181,6 +181,9 @@ def _group(raw: dict, base: Path) -> Group:
     return Group(name, role, str(kind), count, float(stake), params, cls)
 
 
+MAX_NEURONS = 4096   # a real subnet holds 256 uids; this bounds memory, not realism
+
+
 def build(raw: dict, path: Path) -> Scenario:
     for section in raw:
         if section not in SECTIONS:
@@ -193,6 +196,8 @@ def build(raw: dict, path: Path) -> Scenario:
     names = [g.name for g in groups]
     if len(set(names)) != len(names):
         raise ScenarioError("group names must be unique")
+    if sum(g.count for g in groups) > MAX_NEURONS:   # each count is bounded; many groups together must be too
+        raise ScenarioError(f"a scenario holds at most {MAX_NEURONS} neurons in all, got {sum(g.count for g in groups)}")
     if not any(g.role == "miner" for g in groups) or not any(g.role == "validator" for g in groups):
         raise ScenarioError("a scenario needs at least one miner group and one validator group")
     # Every verdict is measured against honest work, so both honest groups must be there.

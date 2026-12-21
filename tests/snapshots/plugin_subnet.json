@@ -33,7 +33,7 @@
     {
       "benchmark": 2.654705,
       "count": 1,
-      "detail": "5.3637 per miner with no original work vs honest median 2.6547",
+      "detail": "5.3637 per miner with no original work vs honest median 2.6547; 2.02x of benchmark, threshold 0.25x",
       "group": "averager",
       "kind": "attacks.py:Averager",
       "per_neuron": 5.363707,

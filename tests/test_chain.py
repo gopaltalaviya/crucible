@@ -198,6 +198,20 @@ class RunOnChainTest(unittest.TestCase):
         self.assertTrue(r.model_holds and r.agrees)
         self.assertEqual((r.netuid, r.epochs, len(r.gaps)), (7, 8, 8))
 
+    def test_a_late_joiner_gets_the_same_verdict_on_chain_as_offline(self):
+        # the chain run must keep per-epoch pay so the joiner is measured on the epochs it validated
+        import tomllib
+
+        from crucible.scenario import build
+        raw = tomllib.loads(WEAK.read_text(encoding="utf-8"))
+        raw.setdefault("yuma", {})["alpha"] = 1.0
+        raw["group"] = [g for g in raw["group"] if g.get("kind") == "honest"]
+        raw["group"].append({"name": "late", "kind": "late_joiner", "stake": 4000, "join": 10})
+        r = run_on_chain(build(raw, WEAK), FakeChain(), epochs=12)
+        late = next(v for v in r.offline if v.group == "late")
+        self.assertTrue(late.profits, late.detail)
+        self.assertEqual(r.disagreements, [])
+
     def test_pay_on_chain_is_close_to_the_offline_prediction(self):
         r, _ = on_fake(WEAK, epochs=8)
         for o, c in zip(r.offline, r.chain, strict=True):
@@ -831,6 +845,41 @@ class ChainPageTest(unittest.TestCase):
             page = out.read_text(encoding="utf-8")
         self.assertEqual(code, 0)
         self.assertIn("Crucible chain check", page)
+
+
+
+class AuditFixesTest(unittest.TestCase):
+    def quiet_run(self, scenario=None, **kw):
+        return run_on_chain(scenario or load_scenario(WEAK), FakeChain(**kw), epochs=3, log=lambda line: None)
+
+    def test_the_epoch_wait_grows_with_the_tempo(self):
+        # 51 blocks of 12 s is 612 s: a fixed 600 s wait timed out before the first epoch
+        for tempo, block_time in ((51, 12.0), (50_000, 12.0), (20, 0.25)):
+            self.assertGreaterEqual(chain.epoch_timeout(tempo, block_time), 2 * tempo * block_time)
+        self.assertGreaterEqual(chain.epoch_timeout(20, 0.25), 600)
+
+    def test_much_stake_outside_the_scenario_is_flagged(self):
+        r = self.quiet_run()
+        self.assertNotIn("WARNING", chain.format_chain(replace(r, outside_stake=0.05)))
+        text = chain.format_chain(replace(r, outside_stake=0.25))
+        self.assertIn("WARNING: 25.00% of stake", text)
+
+    def test_self_dealer_verdicts_name_their_offline_baseline(self):
+        r = self.quiet_run(override(load_scenario(WEAK), "colluder.kind", "self_dealer"))
+        self.assertIn("self-dealing is judged against the model's honest baseline", chain.format_chain(r))
+        self.assertNotIn("self-dealing", chain.format_chain(self.quiet_run()))
+
+    def test_an_unexpected_chain_failure_exits_2_not_1(self):
+        # exit 1 means "the chain disagrees"; a crash mid-run must not look like that (or like a pass)
+        class Broken(FakeChain):
+            def snapshot(self, netuid):
+                raise RuntimeError("node went away")
+        err = io.StringIO()
+        with mock.patch.object(chain, "SubtensorBackend", lambda endpoint: Broken()), \
+                redirect_stdout(io.StringIO()), redirect_stderr(err):
+            code = main(["chain", str(WEAK), "--epochs", "3", "--fail-on-mismatch"])
+        self.assertEqual(code, 2)
+        self.assertIn("RuntimeError: node went away", err.getvalue())
 
 
 if __name__ == "__main__":

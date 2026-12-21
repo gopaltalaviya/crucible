@@ -4,8 +4,11 @@ import contextlib
 import http.client
 import io
 import json
+import socket
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 from crucible import server
 
@@ -526,6 +529,50 @@ class ServerTest(unittest.TestCase):
         for exc in (ConnectionAbortedError(10053, "aborted"), ConnectionResetError(10054, "reset"), BrokenPipeError(32, "pipe")):
             with self.subTest(exc=type(exc).__name__):
                 self.assertEqual(self._stderr_of_handle_error(exc), "")
+
+    def test_a_refused_request_does_not_keep_its_connection(self):
+        # a kept-alive refusal would hold one of the MAX_CONNECTIONS slots for the idle timeout
+        for headers in ("Host: evil.example\r\n", f"Host: {self.host}\r\nOrigin: http://evil.example\r\n"):
+            with self.subTest(headers=headers.strip()), socket.create_connection(("127.0.0.1", self.port), timeout=3) as s:
+                s.sendall(f"GET / HTTP/1.1\r\n{headers}\r\n".encode())
+                data = b""
+                while chunk := s.recv(4096):   # times out (fails) if the server keeps the connection open
+                    data += chunk
+                self.assertTrue(data.startswith(b"HTTP/1.1 403"), data[:40])
+
+    def test_examples_load_only_from_a_source_checkout(self):
+        # installed from a wheel, ROOT is site-packages: another package's examples/ must never be run
+        with tempfile.TemporaryDirectory() as tmp:
+            root, marker = Path(tmp), Path(tmp) / "ran"
+            ex = root / "examples" / "weak_subnet"
+            ex.mkdir(parents=True)
+            root.joinpath("pyproject.toml").write_text('[project]\nname = "some-other-package"\n', encoding="utf-8")
+            ex.joinpath("scenario.toml").write_text((server.ROOT / "examples/weak_subnet/scenario.toml").read_text(encoding="utf-8"), encoding="utf-8")
+            real_scoring = (server.ROOT / "examples/weak_subnet/scoring.py").read_text(encoding="utf-8")
+            ex.joinpath("scoring.py").write_text(f"open({str(marker)!r}, 'w').close()\n" + real_scoring, encoding="utf-8")
+            real = server.ROOT
+            server.ROOT = root
+            try:
+                with self.assertRaises(server.BadRequest) as caught:
+                    server._scenario("weak_subnet")
+            finally:
+                server.ROOT = real
+            self.assertEqual(caught.exception.status, 500)
+            self.assertFalse(marker.exists(), "a scoring file outside the source checkout was run")
+        self.assertTrue(server._scenario("weak_subnet").groups)   # the real checkout still loads
+
+    def test_the_source_checkout_is_named_by_the_project_table_not_any_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            root.joinpath("pyproject.toml").write_text(
+                '# forked from name = "crucible-subnet"\n[project]\nname = "some-other-package"\n', encoding="utf-8")
+            real = server.ROOT
+            server.ROOT = root
+            try:
+                self.assertIsNone(server._source_root())
+            finally:
+                server.ROOT = real
+        self.assertEqual(server._source_root(), server.ROOT)
 
     def test_a_real_server_error_is_still_printed(self):
         self.assertIn("ValueError", self._stderr_of_handle_error(ValueError("bug")))

@@ -107,6 +107,9 @@ def cmd_chain(args) -> int:
     except ChainError as e:
         print(f"crucible: {e}", file=sys.stderr)
         return 2
+    except Exception as e:   # the SDK or the node failed mid-run: exit 2 (could not check), never 1 (disagrees)
+        print(f"crucible: the chain run failed: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
     print()
     print(format_chain(result))
     if args.json:

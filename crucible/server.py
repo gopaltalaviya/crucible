@@ -16,6 +16,7 @@ import socket
 import sys
 import threading
 import time
+import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -75,9 +76,21 @@ class BadRequest(Exception):
         self.status = status
 
 
+def _source_root() -> Path | None:
+    """ROOT only when it is this project's source checkout. Installed from a wheel, ROOT is site-packages,
+    where an examples/ folder would belong to some other package: its scoring.py must never be run."""
+    try:
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    table = project.get("project")
+    return ROOT if isinstance(table, dict) and table.get("name") == "crucible-subnet" else None
+
+
 def _scenario(example: str):
-    path = ROOT / "examples" / example / "scenario.toml"
-    if not path.is_file():  # e.g. an installed package without the examples; never echo the path
+    root = _source_root()
+    path = root / "examples" / example / "scenario.toml" if root else None
+    if path is None or not path.is_file():  # e.g. an installed package without the examples; never echo the path
         raise BadRequest(500, "example files not found: run crucible serve from a source checkout")
     return load_scenario(path)
 
@@ -102,7 +115,8 @@ def _examples_payload() -> str:
     for value in SWEEP_VALUES:
         vs = verdicts(run(override(base, SWEEP_PARAM, value)))
         rows.append({"value": value, "profiting": [v.group for v in vs if v.profits]})
-    ci = (ROOT / "action.yml").read_text(encoding="utf-8") if (ROOT / "action.yml").is_file() else ""
+    root = _source_root()
+    ci = (root / "action.yml").read_text(encoding="utf-8") if root and (root / "action.yml").is_file() else ""
     limits = {k: {"type": t.__name__, "min": lo, "max": hi} for k, (t, lo, hi) in SETTINGS.items()}
     return json.dumps({"examples": examples, "sweep": {"param": SWEEP_PARAM, "example": "weak_subnet", "rows": rows},
                        "ci": ci, "limits": limits, "choices": {k: list(v) for k, v in CHOICES.items()},
@@ -204,6 +218,7 @@ class Handler(BaseHTTPRequestHandler):
                    "application/json")
 
     def _error(self, status: int, message: str, extra: dict | None = None):
+        self.close_connection = True   # a refused client gets no kept-alive slot to hold (MAX_CONNECTIONS)
         self._send(status, json.dumps({"error": message}).encode(), "application/json", extra)
 
     def finish(self):

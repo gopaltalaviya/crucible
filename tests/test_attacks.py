@@ -161,12 +161,12 @@ class ScenarioPathTest(unittest.TestCase):
         with self.assertRaisesRegex(ScenarioError, "honest validators earned no dividends"):
             verdicts(r)
 
-    def test_a_sybil_ring_is_measured_against_honest_miners_of_its_quality(self):
-        from crucible.scenario import override_all
-        r = run(override_all(load_scenario(WEAK), {"honest-miners.quality": 0.6, "sybil-ring.quality": 0.6}))
-        honest = [u for u, g in enumerate(r.miner_groups) if g == "honest-miners"]
-        expected = float(r.miner_total[honest].mean())   # every honest miner has quality 0.6: their mean pay
-        sybil = next(v for v in verdicts(r) if v.group == "sybil-ring")
+    def test_a_sybil_ring_is_measured_against_its_worker_registered_once(self):
+        from crucible.scenario import override, override_all
+        scenario = override_all(load_scenario(WEAK), {"honest-miners.quality": 0.6, "sybil-ring.quality": 0.6})
+        alone = run(override(scenario, "sybil-ring.count", 1))
+        expected = float(sum(p for p, g in zip(alone.miner_total, alone.miner_groups, strict=True) if g == "sybil-ring"))
+        sybil = next(v for v in verdicts(run(scenario)) if v.group == "sybil-ring")
         self.assertAlmostEqual(sybil.benchmark, expected, places=12)
 
     def test_several_settings_are_applied_together(self):

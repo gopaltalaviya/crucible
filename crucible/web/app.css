@@ -1,5 +1,5 @@
 :root{--bg:#ffffff;--surface:#f3f4f6;--fg:#16181d;--muted:#4b5260;--accent:#9a3412;--on-accent:#ffffff;--bad:#b91c1c;
---ok:#166534;--line:#d4d7dd;--bar:#9ca3af;--glow1:#fed7aa;--glow2:#e0e7ff;--r:12px;--gap:16px;--w:1120px;
+--ok:#166534;--line:#d4d7dd;--bar:#6b7280;--glow1:#fed7aa;--glow2:#e0e7ff;--r:12px;--gap:16px;--w:1120px;
 --font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
 color-scheme:light}
 :root[data-theme="dark"]{--bg:#0f1115;--surface:#1a1d23;--fg:#e8eaee;--muted:#a6adb9;--accent:#fb923c;--on-accent:#0f1115;

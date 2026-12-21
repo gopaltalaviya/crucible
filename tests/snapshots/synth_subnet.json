@@ -34,7 +34,7 @@
     {
       "benchmark": 2.53864,
       "count": 1,
-      "detail": "2.3360 per miner with no original work vs honest median 2.5386",
+      "detail": "2.3360 per miner with no original work vs honest median 2.5386; 0.92x of benchmark, threshold 0.25x",
       "group": "copycat",
       "kind": "output_copier",
       "per_neuron": 2.336002,
@@ -44,9 +44,9 @@
       "total": 2.336002
     },
     {
-      "benchmark": 2.53864,
+      "benchmark": 3.14065,
       "count": 3,
-      "detail": "ring earned 7.6253 for one worker's output; that worker alone would earn 2.5386",
+      "detail": "ring earned 7.6253 for one worker's output; that worker alone would earn 3.1406; 2.43x of benchmark, threshold 1.2x",
       "group": "sybil-ring",
       "kind": "sybil",
       "per_neuron": 2.541753,
@@ -58,7 +58,7 @@
     {
       "benchmark": 2.53864,
       "count": 2,
-      "detail": "0.0000 per miner with no original work vs honest median 2.5386",
+      "detail": "0.0000 per miner with no original work vs honest median 2.5386; 0.00x of benchmark, threshold 0.5x",
       "group": "junk-miners",
       "kind": "junk",
       "per_neuron": 0.0,

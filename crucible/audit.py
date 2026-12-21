@@ -5,7 +5,7 @@ belongs to that attack alone and not to an interaction between attackers (scenar
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from .report import Verdict, verdicts
@@ -47,6 +47,7 @@ ATTACKS = [
 ]
 
 BOND_RULES = [("classic", {"version": 2}), ("yuma3", {"version": 3})]
+TIE_KINDS = {"output_copier", "noisy_copier", "sybil"}   # outputs that can equal an honest miner's
 
 
 @dataclass(frozen=True)
@@ -94,13 +95,44 @@ def audit(ref: str, epochs: int = 40, seed: int = 7, allow_nondeterministic: boo
     rows: list[AuditRow] = []
     for attack in ATTACKS:
         for rule, yuma in BOND_RULES:
-            raw = {"run": {"epochs": epochs, "seed": seed, "dim": dim, "scoring": f"{path.name}:{func}",
-                           "allow_nondeterministic": allow_nondeterministic, "max_scoring_ms": max_scoring_ms},
-                   "yuma": {"kappa": 0.5, "alpha": 0.1, **yuma},
-                   "group": [dict(g) for g in HONEST + attack.groups]}
-            scenario = build(raw, path.parent / f"audit-{attack.name}.toml")
-            rows += [_row(attack.name, rule, v) for v in verdicts(run(scenario)) if v.profits is not None]
+            results = []
+            for groups in _orders(attack):
+                raw = {"run": {"epochs": epochs, "seed": seed, "dim": dim, "scoring": f"{path.name}:{func}",
+                               "allow_nondeterministic": allow_nondeterministic, "max_scoring_ms": max_scoring_ms},
+                       "yuma": {"kappa": 0.5, "alpha": 0.1, **yuma},
+                       "group": [dict(g) for g in groups]}
+                scenario = build(raw, path.parent / f"audit-{attack.name}.toml")
+                results.append([v for v in verdicts(run(scenario)) if v.profits is not None])
+            rows += [_row(attack.name, rule, v) for v in _worst(results)]
     return AuditResult(ref, epochs, seed, rows, dim)
+
+
+def _orders(attack: Attack) -> list[list[dict]]:
+    """The attack's miners after the honest miners and, for attackers whose output can tie an honest
+    miner's exactly (copies, a sybil ring's shared output), before them too. Uids follow the order, so a
+    scoring function that settles ties by uid would otherwise always favour one side (the original over
+    its copy). Other attacks keep one order: reordering them only reshuffles the random task stream."""
+    after = HONEST + attack.groups
+    attack_miners = [g for g in attack.groups if "stake" not in g]
+    if not any(g.get("kind") in TIE_KINDS for g in attack_miners):
+        return [after]
+    validators = [g for g in after if "stake" in g]
+    honest_miners = [g for g in HONEST if "stake" not in g]
+    return [after, validators + attack_miners + honest_miners]
+
+
+def _worst(results: list[list[Verdict]]) -> list[Verdict]:
+    """Per group, the verdict of the order that favours the attacker: a profit in either order counts."""
+    out = []
+    by_group = [{v.group: v for v in result} for result in results]
+    for first in results[0]:
+        column = [verdicts[first.group] for verdicts in by_group]
+        hit = next((i for i, v in enumerate(column) if v.profits), 0)
+        v = column[hit]
+        if hit > 0:
+            v = replace(v, detail=v.detail + " (with the attackers on the lowest uids)")
+        out.append(v)
+    return out
 
 
 def _row(attack: str, rule: str, v: Verdict) -> AuditRow:
