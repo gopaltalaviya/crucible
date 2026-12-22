@@ -29,9 +29,15 @@ CSS = (WEB / "app.css").read_text(encoding="utf-8")
 JS = (WEB / "app.js").read_text(encoding="utf-8")
 
 
+REPO = "https://github.com/gopaltalaviya/crucible"
+
+
 class PageTest(unittest.TestCase):
     def test_no_external_origins(self):
-        for name, text in (("html", HTML), ("css", CSS), ("js", JS)):
+        # The one outside address is the footer's link to the source: a link a visitor follows, never a load.
+        self.assertEqual(HTML.count(REPO), 1)
+        self.assertRegex(HTML, rf'<a href="{REPO}"[^>]*>')
+        for name, text in (("html", HTML.replace(f'href="{REPO}"', "")), ("css", CSS), ("js", JS)):
             with self.subTest(name):
                 self.assertNotRegex(text, r"(?i)https?://|//[a-z0-9-]+\.[a-z]{2,}|@import|url\(")
 
@@ -101,12 +107,28 @@ class PageTest(unittest.TestCase):
         self.assertRegex(HTML, r'class="skip" href="#main"')
         self.assertIn('id="main"', HTML)
         self.assertIn('aria-live="polite"', HTML)
-        self.assertIn('role="alert"', HTML)
+        self.assertNotIn('role="alert"', HTML)   # an empty alert region is announced as nothing; errors use polite regions
         self.assertIn('role="tablist"', HTML)
         self.assertGreaterEqual(HTML.count('role="tab"'), 3)
         self.assertIn("ArrowRight", JS)
         self.assertIn("aria-invalid", JS)
         self.assertRegex(HTML, r'role="dialog"[^>]*aria-modal="true"')
+
+    def test_errors_are_announced_politely(self):
+        for ident in ("stats-err", "sim-err", "judge-err"):
+            self.assertRegex(HTML, rf'id="{ident}"[^>]*aria-live="polite"', ident)
+
+    def test_logo_is_the_brand_mark(self):
+        brand = WEB.parent.parent / "brand" / "mark.svg"
+        self.assertEqual((WEB / "favicon.svg").read_text(encoding="utf-8"), brand.read_text(encoding="utf-8"))
+        header = re.search(r'<header class="top">(.*?)</header>', HTML, re.S).group(1)
+        self.assertIn('d="M46 14A22 22 0 1 0 46 50"', header)
+        self.assertRegex(header, r"</svg>\s*Crucible\s*</a>")
+
+    def test_footer_links_the_source_and_licence(self):
+        footer = re.search(r"<footer>(.*?)</footer>", HTML, re.S).group(1)
+        self.assertIn(f'<a href="{REPO}"', footer)
+        self.assertIn("MIT licence", footer)
 
     def test_command_palette_keys(self):
         self.assertRegex(JS, r"ctrlKey|metaKey")
@@ -232,6 +254,36 @@ class PageTest(unittest.TestCase):
                 default = {"count": 1}.get(field)
                 with self.subTest(example=folder, key=key):
                     self.assertEqual(str(raw.get(field, default)), value)
+
+
+    # --- the red-team subnet: judge an attack spec ------------------------------------------
+    def test_judge_form_offers_the_judge_targets_and_posts_to_the_api(self):
+        from crucible import server
+        form = re.search(r'<form[^>]*id="judge-form".*?</form>', HTML, re.S).group(0)
+        self.assertEqual(sorted(re.findall(r'<option value="([\w]+)"', form)), sorted(server.JUDGE_TARGETS))
+        self.assertIn("'/api/judge'", JS)
+        self.assertIn(f"const JUDGE_MAX_GROUPS = {server.JUDGE_MAX_GROUPS};", JS)
+        for ident in ("judge-add", "judge-run", "judge-groups", "judge-out", "judge-err", "j-weak", "j-hard"):
+            self.assertIn(f'id="{ident}"', HTML)
+        self.assertRegex(HTML, r'id="judge-out"[^>]*aria-live="polite"')
+
+    def test_judge_form_knows_each_attack_kind_role(self):
+        from crucible.subnet import spec
+        def js_list(name):
+            body = re.search(rf"const {name} = \[(.*?)\];", JS, re.S).group(1)
+            return set(re.findall(r"'([a-z_]+)'", body))
+        self.assertEqual(js_list("MINER_ATTACKS"), set(spec.ATTACK_MINER_KINDS))
+        self.assertEqual(js_list("VALIDATOR_ATTACKS"), set(spec.ATTACK_VALIDATOR_KINDS))
+        self.assertEqual(js_list("NEEDS_TARGETS"), set(spec.NEEDS_TARGETS))
+
+    def test_judge_result_says_contained_and_that_seeds_are_fixed(self):
+        self.assertIn("Contained: no attack reproduced on all 5 seeds", JS)
+        self.assertRegex(JS, r"(?i)fixed demo seeds")
+
+    def test_subnet_section_explains_the_flow(self):
+        section = re.search(r'<section id="subnet">(.*?)</section>', HTML, re.S).group(1)
+        for word in ("commits a hash", "5 seeds", "first", "Contained"):
+            self.assertIn(word, section)
 
 
 if __name__ == "__main__":

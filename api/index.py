@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from crucible.scenario import ScenarioError  # noqa: E402
-from crucible.server import MAX_BODY, BadRequest, examples_payload, parse_run, run_example  # noqa: E402
+from crucible.server import MAX_BODY, BadRequest, examples_payload, judge_payload, parse_run, run_example  # noqa: E402
 
 
 class handler(BaseHTTPRequestHandler):  # noqa: N801 (the runtime looks for this name)
@@ -39,7 +39,8 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 (the runtime looks for this
             self._error(500, "internal error")
 
     def do_POST(self):  # noqa: N802
-        if self.path.split("?")[0] != "/api/run":
+        path = self.path.split("?")[0]
+        if path not in ("/api/run", "/api/judge"):
             return self._error(404, "not found")
         if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
             return self._error(415, "Content-Type must be application/json")
@@ -51,8 +52,12 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 (the runtime looks for this
                 payload = json.loads(self.rfile.read(int(length)) or b"null")
             except (ValueError, RecursionError):
                 return self._error(400, "body is not valid JSON")
-            example, settings = parse_run(payload)
-            self._send(200, json.dumps(run_example(example, settings), allow_nan=False))
+            if path == "/api/judge":
+                result = judge_payload(payload)
+            else:
+                example, settings = parse_run(payload)
+                result = run_example(example, settings)
+            self._send(200, json.dumps(result, allow_nan=False))
         except BadRequest as e:
             self._error(e.status, str(e))
         except ScenarioError as e:

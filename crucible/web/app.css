@@ -225,3 +225,34 @@ th,td{text-align:left;padding:10px 14px;border-top:1px solid var(--line);font-va
 thead th{color:var(--muted);font-weight:600;background:var(--surface)}
 tbody th{font-weight:600}
 @media (max-width:900px){.charts{grid-template-columns:1fr}}
+
+/* logo */
+.mark-spark{fill:var(--bad)}
+footer a{color:var(--accent)}
+
+/* red-team subnet: judge an attack spec */
+.sub-h{margin-top:40px;font-size:20px}
+.judge{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:24px;align-items:start}
+.jgroups{display:grid;gap:12px}
+.jgroup{border:1px solid var(--line);border-radius:var(--r);padding:12px;margin:0;min-width:0;background:var(--bg);
+display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.jgroup legend{font-size:14px;font-weight:600;padding:0 4px}
+.jgroup .wide{grid-column:1/-1}
+.jgroup .remove{justify-self:start;align-self:end}
+input[type="text"]{font:inherit;font-size:14px;color:var(--fg);background:var(--bg);border:1px solid var(--line);
+border-radius:8px;padding:8px 10px;width:100%}
+.checks{border:0;padding:0;margin:0;min-width:0;display:flex;flex-wrap:wrap;gap:4px 16px}
+.checks legend{font-size:14px;font-weight:600;padding:0;margin-bottom:4px}
+.checks label{font-size:14px;display:inline-flex;align-items:center;gap:6px;min-height:24px}
+.checks input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
+.judge-res{display:grid;gap:8px;min-width:0}
+.judge-res .headline{margin:0}
+.finding{border:1px solid var(--line);border-left:4px solid var(--bad);border-radius:var(--r);padding:10px 14px;background:var(--bg);min-width:0}
+.finding .name{font-weight:600;overflow-wrap:anywhere}
+.finding dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 12px;margin:6px 0 0;font-size:13px}
+.finding dt{color:var(--muted)}
+.finding dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.finding code,.judge-meta code{font:13px var(--mono)}
+.judge-meta{font-size:13px;color:var(--muted);margin:0;overflow-wrap:anywhere}
+@media (max-width:900px){.judge{grid-template-columns:1fr}}
+.sub-h + .panel-note{margin:0 0 12px}

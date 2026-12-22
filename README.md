@@ -480,6 +480,9 @@ An attack spec:
 {"v": 1, "target": "weak@c232a89026ec773c", "groups": [{"name": "copy", "kind": "output_copier"}]}
 ```
 
+More specs are in `examples/subnet_specs/`. To judge a spec the way a validator does, without a chain, use the
+web app's "Judge an attack" panel (`crucible serve`).
+
 How a commitment is judged:
 
 - **Bound to the miner.** The hash covers the spec, the miner's hotkey and a random nonce. A copied hash

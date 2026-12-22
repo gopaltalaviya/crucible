@@ -48,7 +48,7 @@
         else a.removeAttribute('aria-current');
       });
     }), { rootMargin: '-40% 0px -55% 0px' });
-    ['hero', 'how', 'showcase', 'simulate', 'threats', 'chain'].forEach((id) => spy.observe(document.getElementById(id)));
+    ['hero', 'how', 'showcase', 'simulate', 'threats', 'subnet', 'public', 'chain'].forEach((id) => spy.observe(document.getElementById(id)));
   }
 
   // Counters animate to the true end state. The end value is stored before animating, and a new tween
@@ -164,7 +164,7 @@
   tilt.addEventListener('mouseleave', () => { tilt.style.transform = ''; });
 
   api('/api/examples')
-    .then((data) => { state.data = data; showStats(); showOutput(); })
+    .then((data) => { state.data = data; showStats(); showOutput(); refreshKinds(); })
     .catch((err) => {
       ['stat-weak', 'stat-hard', 'stat-epochs', 'stat-attacks'].forEach((id) => { $(id).textContent = '–'; });
       $('stats').setAttribute('aria-busy', 'false');
@@ -423,6 +423,263 @@
   }
   $('copy').addEventListener('click', copyCommand);
 
+  // ---- red-team subnet: judge an attack spec ----------------------------------------------
+  // The attack kinds, by role, as the subnet's spec checker sees them: a miner kind may take a count, a validator
+  // kind needs a stake, and the kinds below in NEEDS_TARGETS boost miner groups of the same spec.
+  const MINER_ATTACKS = ['junk', 'noisy_copier', 'output_copier', 'sybil'];
+  const VALIDATOR_ATTACKS = ['colluder', 'late_joiner', 'lazy', 'self_dealer', 'weight_copier'];
+  const NEEDS_TARGETS = ['colluder', 'self_dealer'];
+  const JUDGE_MAX_GROUPS = 4;
+  const GROUP_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+  const isMinerKind = (k) => MINER_ATTACKS.includes(k);
+  const judgeKinds = () => {
+    const known = [...MINER_ATTACKS, ...VALIDATOR_ATTACKS];
+    const served = state.data && Array.isArray(state.data.attacks) ? state.data.attacks.filter((k) => known.includes(k)) : [];
+    return served.length ? served : known;
+  };
+  const jRows = [];
+  let jSeq = 0;
+  let jTargetsKey = null;
+
+  function jField(labelText, input, cls) {
+    const box = el('div', cls ? `field ${cls}` : 'field');
+    const label = el('label', null, labelText);
+    label.htmlFor = input.id;
+    box.append(label, input);
+    return box;
+  }
+  function fillKinds(select, value) {
+    const opts = judgeKinds().map((k) => {
+      const o = el('option', null, `${k} (${isMinerKind(k) ? 'miner' : 'validator'})`);
+      o.value = k;
+      return o;
+    });
+    select.replaceChildren(...opts);
+    select.value = judgeKinds().includes(value) ? value : judgeKinds()[0];
+  }
+  function refreshKinds() { jRows.forEach((r) => { fillKinds(r.kind, r.kind.value); jUpdateRow(r); }); jRefreshTargets(true); }
+
+  function jUpdateRow(r) {
+    const kind = r.kind.value;
+    r.gCount.hidden = !isMinerKind(kind);
+    r.gStake.hidden = isMinerKind(kind);
+    r.gTargets.hidden = !NEEDS_TARGETS.includes(kind);
+  }
+  const jMinerNames = () => [...new Set(jRows.filter((r) => isMinerKind(r.kind.value))
+    .map((r) => r.name.value.trim()).filter((n) => GROUP_NAME.test(n)))];
+  function jRefreshTargets(force) {
+    const miners = jMinerNames();
+    const key = miners.join('|');
+    if (key === jTargetsKey && !force) return;
+    jTargetsKey = key;
+    jRows.forEach((r) => {
+      const legend = el('legend', null, 'Targets: miner groups of this spec');
+      if (!miners.length) {
+        r.gTargets.replaceChildren(legend, el('span', 'hint', 'Add a miner group with a name for this validator to boost.'));
+        return;
+      }
+      const boxes = miners.map((name, i) => {
+        const cb = el('input');
+        cb.type = 'checkbox';
+        cb.id = `jg-${r.id}-t-${i}`;
+        cb.value = name;
+        cb.checked = r.picked.has(name);
+        cb.addEventListener('change', () => { if (cb.checked) r.picked.add(name); else r.picked.delete(name); });
+        const label = el('label');
+        label.htmlFor = cb.id;
+        label.append(cb, document.createTextNode(name));
+        return label;
+      });
+      r.gTargets.replaceChildren(legend, ...boxes);
+    });
+  }
+  function jRelabel() {
+    jRows.forEach((r, i) => {
+      r.legend.textContent = `Group ${i + 1}`;
+      r.remove.setAttribute('aria-label', `Remove group ${i + 1}`);
+      r.remove.hidden = jRows.length === 1;
+    });
+    $('judge-add').disabled = jRows.length >= JUDGE_MAX_GROUPS;
+  }
+
+  function addGroup(values) {
+    if (jRows.length >= JUDGE_MAX_GROUPS) return null;
+    const v = values || {};
+    const id = ++jSeq;
+    const r = { id, picked: new Set(v.targets || []) };
+    r.box = el('fieldset', 'jgroup');
+    r.legend = el('legend');
+    r.name = el('input');
+    Object.assign(r.name, { type: 'text', id: `jg-${id}-name`, maxLength: 32, autocomplete: 'off', spellcheck: false,
+      value: v.name || `attack-${id}` });
+    r.kind = el('select');
+    r.kind.id = `jg-${id}-kind`;
+    fillKinds(r.kind, v.kind || 'output_copier');
+    r.count = el('input');
+    Object.assign(r.count, { type: 'number', id: `jg-${id}-count`, min: 1, max: 64, step: 1, value: v.count || 1 });
+    r.count.inputMode = 'numeric';
+    r.stake = el('input');
+    Object.assign(r.stake, { type: 'number', id: `jg-${id}-stake`, min: 1, step: 'any', value: v.stake || 1000 });
+    r.stake.inputMode = 'decimal';
+    r.gCount = jField('Count', r.count);
+    r.gStake = jField('Stake', r.stake);
+    r.gTargets = el('fieldset', 'checks wide');
+    r.remove = el('button', 'remove', 'Remove');
+    r.remove.type = 'button';
+    r.remove.addEventListener('click', () => {
+      const at = jRows.indexOf(r);
+      jRows.splice(at, 1);
+      r.box.remove();
+      jRelabel();
+      jRefreshTargets(true);
+      jMarkPreset(null);
+      (jRows[Math.max(0, at - 1)] ? jRows[Math.max(0, at - 1)].name : $('judge-add')).focus();
+    });
+    r.box.append(r.legend, jField('Name', r.name), jField('Kind', r.kind), r.gCount, r.gStake, r.gTargets, r.remove);
+    r.name.addEventListener('input', () => { r.name.removeAttribute('aria-invalid'); jRefreshTargets(false); });
+    r.kind.addEventListener('change', () => { jUpdateRow(r); jRefreshTargets(false); });
+    jRows.push(r);
+    $('judge-groups').append(r.box);
+    jUpdateRow(r);
+    jRelabel();
+    jRefreshTargets(true);
+    return r;
+  }
+
+  // Reads the form into the request body, or says what to fix and returns null.
+  function judgeBody() {
+    jRows.forEach((r) => [r.name, r.count, r.stake].forEach((n) => n.removeAttribute('aria-invalid')));
+    const fail = (node, message) => {
+      node.setAttribute('aria-invalid', 'true');
+      $('judge-err').textContent = message;
+      node.focus();
+      return null;
+    };
+    const seen = new Set();
+    const miners = jMinerNames();
+    const groups = [];
+    for (const [i, r] of jRows.entries()) {
+      const name = r.name.value.trim();
+      const kind = r.kind.value;
+      if (!GROUP_NAME.test(name) || name.startsWith('honest')) {
+        return fail(r.name, `Group ${i + 1}: a name is a lowercase letter, then up to 31 letters, digits or dashes, and does not start with "honest".`);
+      }
+      if (seen.has(name)) return fail(r.name, `Group ${i + 1}: the name ${name} is already used.`);
+      seen.add(name);
+      const g = { name, kind };
+      if (isMinerKind(kind)) {
+        const count = Number(r.count.value);
+        if (!Number.isInteger(count) || count < 1 || count > 64) return fail(r.count, `Group ${i + 1}: count must be a whole number from 1 to 64.`);
+        g.count = count;
+      } else {
+        const stake = Number(r.stake.value);
+        if (!(stake > 0) || !Number.isFinite(stake)) return fail(r.stake, `Group ${i + 1}: stake must be a number above 0.`);
+        g.stake = stake;
+      }
+      if (NEEDS_TARGETS.includes(kind)) {
+        const targets = miners.filter((m) => r.picked.has(m));
+        if (!targets.length) {
+          const first = r.gTargets.querySelector('input');
+          return fail(first || $('judge-add'), `Group ${i + 1}: a ${kind} needs at least one miner group of this spec as a target.`);
+        }
+        g.targets = targets;
+      }
+      groups.push(g);
+    }
+    return groups;
+  }
+
+  function renderJudge(data) {
+    const findings = data.findings;
+    const head = el('p', `headline ${findings.length ? 'profits' : 'contained'}`, findings.length
+      ? `${findings.length === 1 ? 'An attack' : `${findings.length} attacks`} reproduced on all 5 seeds: paid to the first miner to commit it.`
+      : 'Contained: no attack reproduced on all 5 seeds.');
+    const cards = findings.map((f) => {
+      const card = el('div', 'finding');
+      const dl = el('dl');
+      const row = (term, value) => {
+        const dd = el('dd');
+        if (value instanceof Node) dd.append(value); else dd.textContent = value;
+        dl.append(el('dt', null, term), dd);
+      };
+      row('kind', f.kind);
+      row('needs', f.needed.join(' + '));
+      row('severity', fmtSig(f.severity));
+      row('key', el('code', null, `${String(f.key).slice(0, 12)}…`));
+      card.append(el('span', 'name', f.group), dl);
+      return card;
+    });
+    const meta = el('p', 'judge-meta');
+    meta.append('Target ', el('code', null, data.target),
+      ` · fixed demo seeds ${data.seeds.join(', ')}; on the subnet the seeds come from a block hash after the commit.`);
+    if (data.limits) meta.append(` Size limit: ${data.limits.max_neurons} attacker neurons and ${data.limits.max_stake} stake.`);
+    $('judge-out').replaceChildren(head, ...cards, meta);
+  }
+
+  let judging = false;
+  let judgeAgain = false;
+  async function runJudge() {
+    $('judge-err').textContent = '';
+    const groups = judgeBody();
+    if (!groups) return;
+    if (judging) { judgeAgain = true; return; }
+    judging = true;
+    const out = $('judge-out');
+    const btn = $('judge-run');
+    btn.disabled = true;
+    btn.textContent = 'Judging…';
+    out.setAttribute('aria-busy', 'true');
+    out.replaceChildren(el('p', 'empty', 'Replaying the spec on 5 seeds…'));
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 30000);
+    try {
+      const data = await api('/api/judge', { target: $('judge-target').value, groups }, ctl.signal);
+      if (!judgeAgain) renderJudge(data);
+    } catch (err) {
+      if (!judgeAgain) {
+        $('judge-err').textContent = err.name === 'AbortError'
+          ? 'Judging failed: no answer from the server within 30 seconds.' : `Judging failed: ${err.message}`;
+        out.replaceChildren(el('p', 'empty', 'No result: the message beside the form says why.'));
+      }
+    } finally {
+      clearTimeout(timer);
+      judging = false;
+      out.setAttribute('aria-busy', 'false');
+      btn.disabled = false;
+      btn.textContent = 'Judge';
+      if (judgeAgain) { judgeAgain = false; runJudge(); }
+    }
+  }
+
+  const JUDGE_PRESETS = {
+    'j-weak': { target: 'weak_subnet', groups: [{ name: 'copy', kind: 'output_copier' }] },
+    'j-hard': { target: 'hardened_subnet', groups: [{ name: 'copy', kind: 'output_copier' }] },
+  };
+  const jMarkPreset = (id) => Object.keys(JUDGE_PRESETS).forEach((p) => document.getElementById(p).setAttribute('aria-pressed', String(p === id)));
+  function setJudge(spec) {
+    jRows.splice(0).forEach((r) => r.box.remove());
+    $('judge-target').value = spec.target;
+    spec.groups.forEach((g) => addGroup(g));
+    $('judge-err').textContent = '';
+  }
+  function applyJudgePreset(id) {
+    setJudge(JUDGE_PRESETS[id]);
+    jMarkPreset(id);
+    runJudge();
+  }
+  // The preset ids are looked up from JUDGE_PRESETS; listed here so every id stays checkable: $('j-weak') $('j-hard')
+  Object.keys(JUDGE_PRESETS).forEach((id) => document.getElementById(id).addEventListener('click', () => applyJudgePreset(id)));
+  $('judge-add').addEventListener('click', () => {
+    const r = addGroup({ name: `attack-${jSeq + 1}`, kind: 'junk' });
+    jMarkPreset(null);
+    if (r) r.name.focus();
+  });
+  $('judge-form').addEventListener('change', () => jMarkPreset(null));
+  $('judge-form').addEventListener('input', () => jMarkPreset(null));
+  $('judge-form').addEventListener('submit', (e) => { e.preventDefault(); runJudge(); });
+  setJudge(JUDGE_PRESETS['j-weak']);
+  jMarkPreset(null);
+
   // ---- command palette (Ctrl/⌘K or "/") ---------------------------------------------------
   const pal = $('pal');
   const palInput = $('pal-input');
@@ -448,12 +705,14 @@
     ['Go to Real output', () => go('showcase')],
     ['Go to Simulator', () => go('simulate')],
     ['Go to Attacks', () => go('threats')],
+    ['Go to Red-team subnet', () => go('subnet')],
     ['Go to Public subnets', () => go('public')],
     ['Go to On chain', () => go('chain')],
     ['Run the weak subnet', () => runExample('weak_subnet')],
     ['Run the hardened subnet', () => runExample('hardened_subnet')],
     ['Run the near-copy subnet', () => runExample('near_copy_subnet')],
     ...Object.keys(PRESETS).map((id) => [`Run: ${presetButton(id).textContent}`, () => { go('simulate'); applyPreset(id); }]),
+    ...Object.keys(JUDGE_PRESETS).map((id) => [`Judge: ${document.getElementById(id).textContent}`, () => { go('subnet'); applyJudgePreset(id); }]),
     ['Copy the command for the last run', () => { go('simulate'); copyCommand(); }],
     ['Show terminal output', () => { selectTab('term', false); go('showcase'); }],
     ['Show the sweep', () => { selectTab('sweep', false); go('showcase'); }],

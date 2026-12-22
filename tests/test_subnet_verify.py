@@ -83,3 +83,14 @@ class VerifyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExampleSpecTest(unittest.TestCase):
+    def test_example_specs_match_current_targets(self):
+        """The shipped example specs name a target by hash; editing a target must update them."""
+        t = load_target(ROOT / "weak_subnet", "weak")
+        files = sorted((ROOT / "subnet_specs").glob("*.json"))
+        self.assertGreaterEqual(len(files), 3)
+        for f in files:
+            spec = parse_spec(f.read_text(encoding="utf-8"), t.limits)
+            self.assertEqual(spec["target"], t.id, f.name)

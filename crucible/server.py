@@ -9,6 +9,7 @@ bounded settings. Scenario files execute their scoring code, so arbitrary paths 
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 import math
@@ -24,6 +25,10 @@ from .agents import MINER_KINDS, VALIDATOR_KINDS
 from .report import format_table, timeline, to_json, verdicts
 from .scenario import ScenarioError, load_scenario, override, override_all
 from .sim import run
+from .subnet.judge import judge
+from .subnet.spec import SpecError, parse_spec
+from .subnet.targets import load_target
+from .subnet.verify import seeds_from
 
 WEB = Path(__file__).resolve().parent / "web"
 ROOT = Path(__file__).resolve().parent.parent
@@ -59,6 +64,9 @@ CHOICES = {
 ONLY_ON = {"run.scoring": "near_copy_subnet"}   # the scoring functions named above exist in this example only
 SWEEP_PARAM, SWEEP_VALUES = "colluder.stake", (1500, 3000, 4500, 6000, 8000)
 MAX_BODY = 4096
+JUDGE_TARGETS = {"weak_subnet": "weak", "hardened_subnet": "hardened"}
+JUDGE_MAX_GROUPS = 4   # the full subnet takes 8; a page visitor gets fewer, so one request stays a few seconds
+DEMO_SEEDS = seeds_from("0x" + "00" * 31 + "01")   # fixed, so the page gives the same answer every time
 MAX_RESPONSE = 512 * 1024
 LINGER_SECONDS, LINGER_BYTES = 1.0, 1 << 20
 RUNS = threading.BoundedSemaphore(2)   # simulations at once; more get 503
@@ -121,6 +129,39 @@ def _examples_payload() -> str:
     return json.dumps({"examples": examples, "sweep": {"param": SWEEP_PARAM, "example": "weak_subnet", "rows": rows},
                        "ci": ci, "limits": limits, "choices": {k: list(v) for k, v in CHOICES.items()},
                        "attacks": sorted(k for k in {**MINER_KINDS, **VALIDATOR_KINDS} if k != "honest")})
+
+
+def _target(example: str):
+    with _CACHE_LOCK:
+        key = f"target:{example}"
+        if key not in _CACHE:
+            root = _source_root()
+            folder = root / "examples" / example if root else None
+            if folder is None or not (folder / "scenario.toml").is_file():
+                raise BadRequest(500, "example files not found: run crucible serve from a source checkout")
+            _CACHE[key] = load_target(folder, JUDGE_TARGETS[example])
+        return _CACHE[key]
+
+
+def judge_payload(payload) -> dict:
+    """Replay an attack spec the way a subnet validator does, on fixed demo seeds."""
+    if not isinstance(payload, dict) or set(payload) != {"target", "groups"}:
+        raise BadRequest(400, 'body must be {"target": ..., "groups": [...]}')
+    example, groups = payload["target"], payload["groups"]
+    if not isinstance(example, str) or example not in JUDGE_TARGETS:
+        raise BadRequest(400, f"target must be one of {sorted(JUDGE_TARGETS)}")
+    if not isinstance(groups, list) or not 1 <= len(groups) <= JUDGE_MAX_GROUPS:
+        raise BadRequest(400, f"groups must be a list of 1 to {JUDGE_MAX_GROUPS} attacker groups")
+    target = _target(example)
+    try:
+        spec = parse_spec(json.dumps({"v": 1, "target": target.id, "groups": groups}), target.limits)
+    except SpecError as e:
+        raise BadRequest(400, str(e)) from None
+    findings = judge(target, spec, DEMO_SEEDS)
+    return {"target": target.id, "seeds": list(DEMO_SEEDS),
+            "limits": {"max_neurons": target.limits.max_neurons, "max_stake": target.limits.max_stake},
+            "findings": [{"group": f.group, "kind": f.kind, "needed": list(f.needed),
+                          "severity": round(f.severity, 4), "key": f.key} for f in findings]}
 
 
 def parse_run(payload) -> tuple[str, dict]:
@@ -286,7 +327,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(e.status, str(e))
             except Exception:
                 return self._error(500, "internal error")
-        if self.path == "/api/run":
+        if self.path in ("/api/run", "/api/judge"):
             return self._refuse_method()
         entry = STATIC.get(self.path)
         if entry is None:
@@ -297,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         if not self._guard():
             return
-        if self.path != "/api/run":
+        if self.path not in ("/api/run", "/api/judge"):
             return self._error(404, "not found")
         ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
         if ctype != "application/json":
@@ -314,11 +355,15 @@ class Handler(BaseHTTPRequestHandler):
                 payload = json.loads(self.rfile.read(int(length)) or b"null")
             except (ValueError, RecursionError):   # not JSON, not UTF-8, or nested too deep
                 return self._error(400, "body is not valid JSON")
-            example, settings = parse_run(payload)
+            if self.path == "/api/judge":
+                job = functools.partial(judge_payload, payload)
+            else:
+                example, settings = parse_run(payload)
+                job = functools.partial(run_example, example, settings)
             if not RUNS.acquire(blocking=False):
                 return self._error(503, "busy: too many runs at once, try again")
             try:
-                data = json.dumps(run_example(example, settings), allow_nan=False)   # NaN is not JSON
+                data = json.dumps(job(), allow_nan=False)   # NaN is not JSON
             finally:
                 RUNS.release()
         except BadRequest as e:
