@@ -3,6 +3,7 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+public/
 .venv/
 *.json.out
 .mypy_cache/

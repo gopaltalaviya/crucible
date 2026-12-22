@@ -459,6 +459,48 @@ Limits of chain mode:
 - Every validator's stake trim and weights are sent one after another, so an epoch must be long
   enough for all of them (about 6 seconds per validator). Large validator sets make slow runs.
 
+## The red-team subnet
+
+Crucible also runs as a Bittensor subnet where miners are paid for finding attacks. A miner writes an
+attack spec, which is data only: attacker groups to add to one of the subnet's honest targets. It commits a
+hash of the spec on chain and serves the spec over HTTP. Validators replay every spec in the simulation and pay
+the attacks that reproduce.
+
+```sh
+crucible subnet targets                                     # target ids and how large an attack may be
+crucible subnet prepare attack.json --hotkey <ss58> --specs specs/    # prints the text to commit
+crucible subnet commit --netuid <n> --wallet <w> --hotkey <hk> --text <text>
+crucible subnet miner --netuid <n> --wallet <w> --hotkey <hk> --specs specs/ --announce-ip <public ip>
+crucible subnet validator --netuid <n> --wallet <w> --hotkey <hk>
+```
+
+An attack spec:
+
+```json
+{"v": 1, "target": "weak@c232a89026ec773c", "groups": [{"name": "copy", "kind": "output_copier"}]}
+```
+
+How a commitment is judged:
+
+- **Bound to the miner.** The hash covers the spec, the miner's hotkey and a random nonce. A copied hash
+  does not match under another hotkey.
+- **Seeds nobody picks.** Five seeds come from the hash of the block ten blocks after the commit. An attack
+  counts only when it profits on all five, outside the borderline margin, against a benchmark above zero.
+- **One finding per attack.** Each group is removed in turn until nothing more can go, so padding never
+  changes the finding's key. The key is the target, the attacker kinds the attack needs and the kind that
+  profits.
+- **First finder paid.** The earliest commit on a key earns its severity. A later commit earns only what it
+  adds, and only when it beats the best by more than 10%. Pay is recomputed from the whole ledger in block
+  order every round.
+- **Idle means burned.** Weights are `score / max(total, cap)`. The rest goes to the burn uid, so a quiet
+  subnet pays nobody.
+- **Hostile miners expected.** Specs are bounded before anything runs. Fetches have one total deadline, no
+  redirects, a size cap and public addresses only. A bad reply settles only its own commitment. A hotkey's
+  recommits wait one tempo.
+
+Miners and validators need the SDK (`pip install -e ".[chain]"`) on Linux or WSL2. Results reproduce in
+simulation. Agreement between many validators has not been tested on a live network yet.
+
 ## Licence
 
 MIT

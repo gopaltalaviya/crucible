@@ -1,0 +1,11 @@
+{
+  "buildCommand": "mkdir -p public && cp crucible/web/* public/",
+  "outputDirectory": "public",
+  "functions": {
+    "api/index.py": {
+      "includeFiles": "{crucible/**,examples/**,pyproject.toml,action.yml}",
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [{ "source": "/api/(.*)", "destination": "/api/index" }]
+}

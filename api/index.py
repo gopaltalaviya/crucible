@@ -1,0 +1,64 @@
+"""Entry point for hosting the web app's API as a serverless function (Vercel's Python runtime).
+
+The page itself is static (crucible/web). This serves only GET /api/examples and POST /api/run, with the
+same checks as `crucible serve`."""
+
+import json
+import sys
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from crucible.scenario import ScenarioError  # noqa: E402
+from crucible.server import MAX_BODY, BadRequest, examples_payload, parse_run, run_example  # noqa: E402
+
+
+class handler(BaseHTTPRequestHandler):  # noqa: N801 (the runtime looks for this name)
+    def _send(self, status: int, body: str) -> None:
+        data = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _error(self, status: int, message: str) -> None:
+        self._send(status, json.dumps({"error": message}))
+
+    def do_GET(self):  # noqa: N802
+        if self.path.split("?")[0] != "/api/examples":
+            return self._error(404, "not found")
+        try:
+            self._send(200, examples_payload())
+        except BadRequest as e:
+            self._error(e.status, str(e))
+        except Exception:
+            self._error(500, "internal error")
+
+    def do_POST(self):  # noqa: N802
+        if self.path.split("?")[0] != "/api/run":
+            return self._error(404, "not found")
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            return self._error(415, "Content-Type must be application/json")
+        length = self.headers.get("Content-Length", "")
+        if not (length.isascii() and length.isdecimal() and len(length) <= 6) or int(length) > MAX_BODY:
+            return self._error(413, f"body must have a Content-Length of at most {MAX_BODY} bytes")
+        try:
+            try:
+                payload = json.loads(self.rfile.read(int(length)) or b"null")
+            except (ValueError, RecursionError):
+                return self._error(400, "body is not valid JSON")
+            example, settings = parse_run(payload)
+            self._send(200, json.dumps(run_example(example, settings), allow_nan=False))
+        except BadRequest as e:
+            self._error(e.status, str(e))
+        except ScenarioError as e:
+            self._error(400, str(e))
+        except Exception:
+            self._error(500, "internal error")
+
+    def log_message(self, *args):
+        pass

@@ -19,7 +19,7 @@ dev = ["ruff==0.17.7", "mypy==2.4.1", "build==1.6.1", "coverage==7.18.0"]
 crucible = "crucible.cli:main"
 
 [tool.setuptools]
-packages = ["crucible", "crucible.web"]   # web/ holds the page's files, not Python
+packages = ["crucible", "crucible.subnet", "crucible.web"]   # web/ holds the page's files, not Python
 
 [tool.setuptools.package-data]
 "crucible.web" = ["*.html", "*.css", "*.js", "*.svg"]
@@ -37,7 +37,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S603", "S607", "S104", "S108"]   # tests start node and local servers on purpose
+"tests/*" = ["S603", "S607", "S104", "S108", "S310"]   # tests start node and local servers on purpose
 
 [tool.mypy]
 python_version = "3.11"

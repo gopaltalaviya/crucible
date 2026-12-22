@@ -196,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     w = sub.add_parser("serve", help="open the web app on 127.0.0.1")
     w.add_argument("--port", type=_port, default=8770, help="0 to 65535; 0 picks a free port (default 8770)")
     w.set_defaults(func=cmd_serve)
+    from .subnet.cli import add_parser
+    add_parser(sub)
     args = p.parse_args(argv)
     try:
         return args.func(args)

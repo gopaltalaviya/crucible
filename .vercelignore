@@ -1,0 +1,4 @@
+tests/
+build/
+*.egg-info/
+.github/
