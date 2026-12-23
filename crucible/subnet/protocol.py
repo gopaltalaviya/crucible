@@ -12,6 +12,7 @@ PROTOCOL = 1
 PREFIX = f"crucible:{PROTOCOL}:"
 HASH_RE = re.compile(r"[0-9a-f]{64}")
 DELAY = 10          # seeds come from the hash of block commit_block + DELAY, unknown when the miner commits
+RULES = 2           # raise when judging or pay changes: findings and evidence from other rules do not count
 DEPTH = 6           # a hotkey's latest commitments that count, the one the chain shows now included
 MAX_REPLY = 32_768  # bytes a validator reads from a miner, at most
 

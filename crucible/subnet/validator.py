@@ -14,18 +14,20 @@ import json
 import re
 import socket
 import time
+from collections.abc import Collection, Iterable
 from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from .judge import judge
-from .protocol import DELAY, MAX_REPLY, ProtocolError, history
+from .protocol import DELAY, MAX_REPLY, RULES, ProtocolError, history
 from .score import Ledger, weights
-from .spec import commitment, parse_spec
+from .spec import NONCE_BYTES, canonical, commitment, parse_spec
 from .targets import Target
 from .verify import seeds_from
 
 WINDOW = 7200 * 5   # blocks of credit that count towards weights (about five days)
+MAX_PEER = 32 << 20     # bytes of another validator's evidence that are read, at most
 BUDGET = 8          # commitments judged per round, at most; the rest wait for the next round
 DEADLINE = 10.0     # seconds for a whole fetch: connect, send, and read every byte
 STATUS_RE = re.compile(rb"HTTP/1\.[01] 200 ")
@@ -80,52 +82,122 @@ def fetch(url: str, digest: str, allow_private: bool = False, deadline: float = 
     return reply
 
 
+def findings_of(target: Target, spec: dict, seeds: tuple[int, ...]) -> list:
+    """The findings of one spec as [key, severity, helpers]; empty when it earns nothing."""
+    try:
+        return [[f.key, round(f.severity, 6), list(f.helpers)] for f in judge(target, spec, seeds)]
+    except Exception:   # anything a miner's spec can provoke is that miner's loss, never the round's
+        return []
+
+
+def payout(names: dict[str, tuple[int | None, str, int]], settled: dict[str, list], tried: Collection[str], now: int, cap: float,
+           burn_uid: int) -> tuple[dict[int, float], tuple[int, str]]:
+    """The weights that follow from what was judged, and the oldest commitment nobody has tried yet as (block, hotkey).
+    `names` is what the chain shows: hotkey:block:hash -> (uid, hotkey, block). A hotkey that left the subnet has no uid:
+    it is not paid, but it stays the first finder, so its finding does not pass to whoever copied it."""
+    # An older commitment not tried yet may hold the same finding, so nothing after it is paid this round.
+    # Only commitments older than a finding can hold it back, and no miner can add to those.
+    waiting = min(((block, hotkey) for name, (uid, hotkey, block) in names.items()
+                   if uid is not None and name not in settled and name not in tried and block + DELAY <= now), default=(now, ""))
+    ledger = Ledger()
+    uids: dict[str, int | None] = {}
+    for name, found in settled.items():
+        if name not in names:
+            continue
+        uid, hotkey, block = names[name]
+        uids[hotkey] = uid
+        for key, severity, helpers in found:
+            ledger.add(key, hotkey, severity, block, tuple(helpers))
+    scores: dict[int, float] = {}
+    for block, hotkey, credit in ledger.credits():
+        uid = uids[hotkey]
+        if uid is not None and credit > 0 and block >= now - WINDOW and (block, hotkey) < waiting:
+            scores[uid] = scores.get(uid, 0.0) + credit
+    return weights(scores, cap, burn_uid), waiting
+
+
 class Validator:
     def __init__(self, chain, targets: dict[str, Target], state: str | Path, burn_uid: int, cap: float,
-                 allow_private: bool = False):
+                 allow_private: bool = False, peers: Iterable[str | Path] = ()):
         self.chain, self.targets, self.state = chain, targets, Path(state)
         self.burn_uid, self.cap, self.allow_private = burn_uid, cap, allow_private
+        self.peers = [Path(p) for p in peers]    # evidence files of other validators: a source of specs, never of verdicts
+        self.shared: dict[str, list[dict]] = {}
         self.settled: dict[str, list] = {}   # hotkey:block:hash -> its findings; an empty list was refused
         self.before: dict[str, list | None] = {}     # hotkey:block -> the [block, text] it replaced, if any
+        self.read: set[str] = set()          # the entries of `before` that this round used; the others are dropped
         self.last: dict[str, int] = {}       # hotkey -> block at which this validator last spent a try on it
         self.tried: dict[str, int] = {}      # the same for each claim that is not settled yet
         self.seen: dict[str, int] = {}       # hotkey -> block at which the chain last showed a commitment of it
         self.since: int | None = None        # the block of this validator's first round
+        self.specs: dict[str, dict] = {}     # settled claim -> the spec and nonce its miner handed over
+        self.evidence = self.state.with_suffix(".evidence.json")   # what `crucible subnet check` reads
         if self.state.is_file():
             s = json.loads(self.state.read_text(encoding="utf-8"))
             self.settled = s.get("settled", {})      # a file from before this format: judge everything again
             self.last, self.tried, self.before = s.get("last", {}), s.get("tried", {}), s.get("before", {})
-            self.seen, self.since = s.get("seen", {}), s.get("since")
+            self.seen, self.since, self.specs = s.get("seen", {}), s.get("since"), s.get("specs", {})
+            if s.get("rules") != RULES:      # judged by other rules: again
+                self.settled, self.specs = {}, {}
 
     def _save(self) -> None:
-        tmp = self.state.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"settled": self.settled, "before": self.before, "last": self.last,
-                                   "tried": self.tried, "seen": self.seen, "since": self.since}), encoding="utf-8")
-        tmp.replace(self.state)
+        self._write(self.state, {"settled": self.settled, "before": self.before, "last": self.last, "tried": self.tried,
+                                 "seen": self.seen, "since": self.since, "specs": self.specs, "rules": RULES})
 
-    def _judge(self, uid: int, hotkey: str, block: int, digest: str) -> list | None:
+    @staticmethod
+    def _write(path: Path, data: dict) -> None:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        tmp.replace(path)
+
+    def _read_peers(self) -> None:
+        """Specs other validators were given. Each is checked against the hash on chain before it is used."""
+        self.shared = {}
+        for path in self.peers:
+            try:
+                with path.open("rb") as f:
+                    raw = f.read(MAX_PEER + 1)
+                if len(raw) > MAX_PEER:
+                    continue
+                for name, claim in json.loads(raw)["claims"].items():
+                    if isinstance(claim, dict):
+                        self.shared.setdefault(name, []).append(claim)     # every peer's, so a bad one hides nothing
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+                continue    # missing, half copied or not evidence
+
+    def _open(self, reply: dict, hotkey: str, digest: str) -> tuple[Target, dict, bytes] | None:
+        """The target, spec and nonce of a reply, when it is what the hotkey committed."""
+        try:
+            target = self.targets[json.loads(reply["spec"])["target"]]
+            spec = parse_spec(reply["spec"], target.limits)
+            nonce = bytes.fromhex(reply["nonce"]) if len(reply["nonce"]) == 2 * NONCE_BYTES else b""
+            bound = bool(nonce) and commitment(spec, hotkey, nonce) == digest
+        except Exception:
+            return None
+        return (target, spec, nonce) if bound else None
+
+    def _judge(self, uid: int | None, hotkey: str, block: int, digest: str) -> list | None:
         """The findings of one commitment as [key, severity, helpers], empty when the committed spec earns nothing;
         None when the miner did not hand over that spec, to ask again later."""
         seeds = seeds_from(self.chain.block_hash(block + DELAY))
-        url = self.chain.endpoint(uid)
-        if not url:
-            return None
-        try:
-            reply = fetch(url, digest, self.allow_private)
-            target = self.targets[json.loads(reply["spec"])["target"]]
-            spec = parse_spec(reply["spec"], target.limits)
-            if commitment(spec, hotkey, bytes.fromhex(reply["nonce"])) != digest:
+        name = f"{hotkey}:{block}:{digest}"
+        opened = next(filter(None, (self._open(c, hotkey, digest) for c in self.shared.get(name, ()))), None)
+        url = self.chain.endpoint(uid) if uid is not None else None
+        if opened is None and url:
+            try:
+                opened = self._open(fetch(url, digest, self.allow_private), hotkey, digest)
+            except Exception:   # down, slow, or not an answer
                 return None
-        except Exception:   # down, slow, or not the committed spec
+        if opened is None:
             return None
-        try:
-            return [[f.key, f.severity, list(f.helpers)] for f in judge(target, spec, seeds)]
-        except Exception:   # anything a miner's spec can provoke is that miner's loss, never the round's
-            return []
+        target, spec, nonce = opened
+        self.specs[name] = {"spec": canonical(spec).decode(), "nonce": nonce.hex()}
+        return findings_of(target, spec, seeds)
 
     def _replaced(self, hotkey: str, block: int) -> tuple[int, str] | None:
         """What the hotkey had on chain just before `block`. It never changes, so each is read once."""
         name = f"{hotkey}:{block}"
+        self.read.add(name)
         if name not in self.before:
             at = self.chain.commitment(hotkey, block - 1)
             self.before[name] = None if at is None else list(at)
@@ -138,6 +210,8 @@ class Validator:
         if self.since is None:
             self.since = now
         claims = []     # (uid, hotkey, block, hash)
+        self.read.clear()
+        self._read_peers()
         shown: set[str] = set()
         try:
             for uid, hotkey, block, text in self.chain.commitments(now):
@@ -152,15 +226,16 @@ class Validator:
         away = self.seen.keys() - shown
         self.settled = {k: v for k, v in self.settled.items() if k in names or k.split(":")[0] in away}
         self.tried = {k: v for k, v in self.tried.items() if k in names or k.split(":")[0] in away}
+        self.specs = {k: v for k, v in self.specs.items() if k in self.settled}
         self.last = {h: b for h, b in self.last.items() if h in self.seen}
-        self.before = {k: v for k, v in self.before.items() if k.split(":")[0] in self.seen}
+        self.before = {k: v for k, v in self.before.items() if k.split(":")[0] in away or k in self.read}
         # Hotkeys take turns, longest since their last try first, one claim each, so neither miners that never
         # answer, nor miners that recommit every round, nor miners with many commitments can use up the
         # budget. Within a hotkey its commitments take turns too. Who is paid does not depend on this order.
         turn: dict[str, tuple] = {}
         for uid, hotkey, block, digest in claims:
             name = f"{hotkey}:{block}:{digest}"
-            if name in self.settled or block + DELAY > now:
+            if name in self.settled or block + DELAY > now or (uid is None and name not in self.shared):
                 continue
             place = (self.last.get(hotkey, -1), self.tried.get(name, -1), block, hotkey)
             if hotkey not in turn or place < turn[hotkey][0]:
@@ -171,27 +246,17 @@ class Validator:
             if found is not None:
                 self.settled[name] = found
                 del self.tried[name]
-        # An older commitment not tried yet may hold the same finding, so nothing after it is paid this round.
-        # Only commitments older than a finding can hold it back, and no miner can add to those.
-        waiting = min(((block, hotkey) for name, (_, hotkey, block) in names.items()
-                       if name not in self.settled and name not in self.tried and block + DELAY <= now),
-                      default=(now, ""))
-        if waiting[0] < self.since:
-            self._save()
-            return {}
-        ledger, uids = Ledger(), {}
-        for name, found in self.settled.items():
-            if name not in names:
-                continue
-            uid, hotkey, block = names[name]
-            uids[hotkey] = uid
-            for key, severity, helpers in found:
-                ledger.add(key, hotkey, severity, block, tuple(helpers))
-        scores: dict[int, float] = {}
-        for block, hotkey, credit in ledger.credits():
-            if credit > 0 and block >= now - WINDOW and (block, hotkey) < waiting:
-                scores[uids[hotkey]] = scores.get(uids[hotkey], 0.0) + credit
+        counted: dict[str, tuple[int | None, str, int]] = dict(names)
+        for name in self.settled.keys() - names.keys():       # findings of hotkeys that left: known, not paid
+            hotkey, at, _ = name.split(":")
+            counted[name] = (None, hotkey, int(at))
+        w, waiting = payout(counted, self.settled, self.tried, now, self.cap, self.burn_uid)
         self._save()
-        w = weights(scores, self.cap, self.burn_uid)
+        if waiting[0] < self.since:
+            return {}
         self.chain.set_weights(w)
+        judged = {n: {**self.specs[n], "findings": self.settled[n]} if n in self.settled else None
+                  for n in counted if n in self.settled or n in self.tried}
+        self._write(self.evidence, {"v": 1, "rules": RULES, "block": now, "cap": self.cap, "burn_uid": self.burn_uid,
+                                    "claims": judged, "weights": w})
         return w

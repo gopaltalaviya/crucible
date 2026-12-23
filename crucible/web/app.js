@@ -48,7 +48,7 @@
         else a.removeAttribute('aria-current');
       });
     }), { rootMargin: '-40% 0px -55% 0px' });
-    ['hero', 'how', 'showcase', 'simulate', 'threats', 'subnet', 'public', 'chain'].forEach((id) => spy.observe(document.getElementById(id)));
+    ['hero', 'how', 'showcase', 'simulate', 'threats', 'subnet', 'chain'].forEach((id) => spy.observe(document.getElementById(id)));
   }
 
   // Counters animate to the true end state. The end value is stored before animating, and a new tween
@@ -426,9 +426,10 @@
   // ---- red-team subnet: judge an attack spec ----------------------------------------------
   // The attack kinds, by role, as the subnet's spec checker sees them: a miner kind may take a count, a validator
   // kind needs a stake, and the kinds below in NEEDS_TARGETS boost miner groups of the same spec.
-  const MINER_ATTACKS = ['junk', 'noisy_copier', 'output_copier', 'sybil'];
+  const MINER_ATTACKS = ['blend', 'junk', 'noisy_copier', 'output_copier', 'sybil'];
   const VALIDATOR_ATTACKS = ['colluder', 'late_joiner', 'lazy', 'self_dealer', 'weight_copier'];
   const NEEDS_TARGETS = ['colluder', 'self_dealer'];
+  const HAS_NOISE = ['blend', 'noisy_copier'];
   const JUDGE_MAX_GROUPS = 4;
   const GROUP_NAME = /^[a-z][a-z0-9-]{0,31}$/;
   const isMinerKind = (k) => MINER_ATTACKS.includes(k);
@@ -464,6 +465,8 @@
     r.gCount.hidden = !isMinerKind(kind);
     r.gStake.hidden = isMinerKind(kind);
     r.gTargets.hidden = !NEEDS_TARGETS.includes(kind);
+    r.gNoise.hidden = !HAS_NOISE.includes(kind);
+    r.gMix.hidden = kind !== 'blend';
   }
   const jMinerNames = () => [...new Set(jRows.filter((r) => isMinerKind(r.kind.value))
     .map((r) => r.name.value.trim()).filter((n) => GROUP_NAME.test(n)))];
@@ -521,7 +524,15 @@
     r.stake = el('input');
     Object.assign(r.stake, { type: 'number', id: `jg-${id}-stake`, min: 1, step: 'any', value: v.stake || 1000 });
     r.stake.inputMode = 'decimal';
+    r.noise = el('input');
+    Object.assign(r.noise, { type: 'number', id: `jg-${id}-noise`, min: 0, max: 1, step: 'any', value: v.noise ?? 0.05 });
+    r.noise.inputMode = 'decimal';
+    r.mix = el('input');
+    Object.assign(r.mix, { type: 'text', id: `jg-${id}-mix`, maxLength: 80, autocomplete: 'off', spellcheck: false,
+      value: (v.mix || [1, 1, 1]).join(', ') });
     r.gCount = jField('Count', r.count);
+    r.gNoise = jField('Noise, 0 to 1', r.noise);
+    r.gMix = jField('Mix: a weight per miner, best paid first', r.mix, 'wide');
     r.gStake = jField('Stake', r.stake);
     r.gTargets = el('fieldset', 'checks wide');
     r.remove = el('button', 'remove', 'Remove');
@@ -535,7 +546,7 @@
       jMarkPreset(null);
       (jRows[Math.max(0, at - 1)] ? jRows[Math.max(0, at - 1)].name : $('judge-add')).focus();
     });
-    r.box.append(r.legend, jField('Name', r.name), jField('Kind', r.kind), r.gCount, r.gStake, r.gTargets, r.remove);
+    r.box.append(r.legend, jField('Name', r.name), jField('Kind', r.kind), r.gCount, r.gStake, r.gNoise, r.gMix, r.gTargets, r.remove);
     r.name.addEventListener('input', () => { r.name.removeAttribute('aria-invalid'); jRefreshTargets(false); });
     r.kind.addEventListener('change', () => { jUpdateRow(r); jRefreshTargets(false); });
     jRows.push(r);
@@ -548,7 +559,7 @@
 
   // Reads the form into the request body, or says what to fix and returns null.
   function judgeBody() {
-    jRows.forEach((r) => [r.name, r.count, r.stake].forEach((n) => n.removeAttribute('aria-invalid')));
+    jRows.forEach((r) => [r.name, r.count, r.stake, r.noise, r.mix].forEach((n) => n.removeAttribute('aria-invalid')));
     const fail = (node, message) => {
       node.setAttribute('aria-invalid', 'true');
       $('judge-err').textContent = message;
@@ -576,6 +587,18 @@
         if (!(stake > 0) || !Number.isFinite(stake)) return fail(r.stake, `Group ${i + 1}: stake must be a number above 0.`);
         g.stake = stake;
       }
+      if (HAS_NOISE.includes(kind)) {
+        const noise = r.noise.value.trim() === '' ? NaN : Number(r.noise.value);
+        if (!(noise >= 0 && noise <= 1)) return fail(r.noise, `Group ${i + 1}: noise must be a number from 0 to 1.`);
+        g.noise = noise;
+      }
+      if (kind === 'blend') {
+        const mix = r.mix.value.split(',').map((w) => (w.trim() === '' ? NaN : Number(w)));
+        if (mix.length > 8 || !mix.every((w) => w >= -1 && w <= 1) || !mix.some((w) => w !== 0)) {
+          return fail(r.mix, `Group ${i + 1}: mix must be 1 to 8 numbers from -1 to 1, separated by commas, not all zero.`);
+        }
+        g.mix = mix;
+      }
       if (NEEDS_TARGETS.includes(kind)) {
         const targets = miners.filter((m) => r.picked.has(m));
         if (!targets.length) {
@@ -592,8 +615,8 @@
   function renderJudge(data) {
     const findings = data.findings;
     const head = el('p', `headline ${findings.length ? 'profits' : 'contained'}`, findings.length
-      ? `${findings.length === 1 ? 'An attack' : `${findings.length} attacks`} reproduced on all 5 seeds: paid to the first miner to commit it.`
-      : 'Contained: no attack reproduced on all 5 seeds.');
+      ? `${findings.length === 1 ? 'An attack' : `${findings.length} attacks`} reproduced on all 15 seeds: paid to the first miner to commit it.`
+      : 'Contained: no attack reproduced on all 15 seeds.');
     const cards = findings.map((f) => {
       const card = el('div', 'finding');
       const dl = el('dl');
@@ -611,7 +634,7 @@
     });
     const meta = el('p', 'judge-meta');
     meta.append('Target ', el('code', null, data.target),
-      ` · fixed demo seeds ${data.seeds.join(', ')}; on the subnet the seeds come from a block hash after the commit.`);
+      ` · fixed demo seeds ${data.seeds.join(', ')} beside the target\'s own ten; on the subnet these come from a block hash after the commit.`);
     if (data.limits) meta.append(` Size limit: ${data.limits.max_neurons} attacker neurons and ${data.limits.max_stake} stake.`);
     $('judge-out').replaceChildren(head, ...cards, meta);
   }
@@ -629,7 +652,7 @@
     btn.disabled = true;
     btn.textContent = 'Judging…';
     out.setAttribute('aria-busy', 'true');
-    out.replaceChildren(el('p', 'empty', 'Replaying the spec on 5 seeds…'));
+    out.replaceChildren(el('p', 'empty', 'Replaying the spec on 15 seeds…'));
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 30000);
     try {
@@ -654,6 +677,9 @@
   const JUDGE_PRESETS = {
     'j-weak': { target: 'weak_subnet', groups: [{ name: 'copy', kind: 'output_copier' }] },
     'j-hard': { target: 'hardened_subnet', groups: [{ name: 'copy', kind: 'output_copier' }] },
+    'j-blend': { target: 'guarded_subnet', groups: [{ name: 'blend', kind: 'blend', mix: [1, 1, 1, 1, 1, 1], noise: 0.13 }] },
+    'j-ranked': { target: 'ranked_subnet', groups: [{ name: 'junk', kind: 'junk' },
+      { name: 'friend', kind: 'colluder', stake: 1500, targets: ['junk'] }] },
   };
   const jMarkPreset = (id) => Object.keys(JUDGE_PRESETS).forEach((p) => document.getElementById(p).setAttribute('aria-pressed', String(p === id)));
   function setJudge(spec) {
@@ -667,7 +693,7 @@
     jMarkPreset(id);
     runJudge();
   }
-  // The preset ids are looked up from JUDGE_PRESETS; listed here so every id stays checkable: $('j-weak') $('j-hard')
+  // The preset ids are looked up from JUDGE_PRESETS; listed here so every id stays checkable: $('j-weak') $('j-hard') $('j-blend') $('j-ranked')
   Object.keys(JUDGE_PRESETS).forEach((id) => document.getElementById(id).addEventListener('click', () => applyJudgePreset(id)));
   $('judge-add').addEventListener('click', () => {
     const r = addGroup({ name: `attack-${jSeq + 1}`, kind: 'junk' });
@@ -706,7 +732,6 @@
     ['Go to Simulator', () => go('simulate')],
     ['Go to Attacks', () => go('threats')],
     ['Go to Red-team subnet', () => go('subnet')],
-    ['Go to Public subnets', () => go('public')],
     ['Go to On chain', () => go('chain')],
     ['Run the weak subnet', () => runExample('weak_subnet')],
     ['Run the hardened subnet', () => runExample('hardened_subnet')],

@@ -35,5 +35,21 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(judge(self.t, self.spec([{"name": "j", "kind": "junk"}]), self.seeds), [])
 
 
+class RankedTargetTest(unittest.TestCase):
+    """Pay by place is a default target: junk alone is contained there, and a colluding validator lifts it over the line."""
+
+    def test_ranked_is_a_default_target(self):
+        from crucible.subnet.cli import DEFAULT_TARGETS
+        self.assertIn("ranked=examples/ranked_subnet", DEFAULT_TARGETS)
+
+    def test_the_colluder_example_pays_junk_on_every_seed_set(self):
+        t = load_target(ROOT / "ranked_subnet", "ranked")
+        spec = parse_spec((ROOT / "subnet_specs" / "ranked-colluder.json").read_text(encoding="utf-8"), t.limits)
+        self.assertEqual(spec["target"], t.id)
+        for b in ("11", "22", "33"):
+            [f] = judge(t, spec, seeds_from("0x" + b * 32))
+            self.assertEqual(f.kind, "junk")
+
+
 if __name__ == "__main__":
     unittest.main()

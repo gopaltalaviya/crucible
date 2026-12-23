@@ -22,7 +22,7 @@
       Crucible
     </a>
     <nav class="nav" aria-label="Sections">
-      <a href="#how">How it works</a><a href="#showcase">Output</a><a href="#simulate">Simulator</a><a href="#threats">Attacks</a><a href="#subnet">Subnet</a><a href="#public">Public subnets</a><a href="#chain">On chain</a>
+      <a href="#how">How it works</a><a href="#showcase">Output</a><a href="#simulate">Simulator</a><a href="#threats">Attacks</a><a href="#subnet">Subnet</a><a href="#chain">On chain</a>
     </nav>
     <button type="button" id="pal-open" aria-label="Search menu (Ctrl+K)"><span class="palette-label">Search</span><span class="menu-label">Menu</span> <kbd>Ctrl K</kbd></button>
     <button type="button" id="theme">Dark theme</button>
@@ -234,7 +234,7 @@
   <section id="threats">
     <div class="wrap">
       <h2>Attacks it plays</h2>
-      <p class="lede">Nine attackers, each a small class. A verdict compares its pay with honest work of the same kind.</p>
+      <p class="lede">Ten attackers, each a small class. A verdict compares its pay with honest work of the same kind.</p>
       <div class="cards">
         <div class="card"><h3>Copycat miner</h3><p>Submits last epoch's best output as its own.</p><p class="check">Profits if it earns a quarter of the honest median.</p></div>
         <div class="card"><h3>Sybil ring</h3><p>One worker, many hotkeys, the same output each.</p><p class="check">Profits if the ring earns over 1.2× that worker alone.</p></div>
@@ -243,6 +243,7 @@
         <div class="card"><h3>Colluding validator</h3><p>Puts all its weight on chosen miners.</p><p class="check">Clipped while honest stake holds κ; wins once it does not.</p></div>
         <div class="card"><h3>Lazy validator</h3><p>Sends random weights.</p><p class="check">Counts as stake that is not evaluating, which helps colluders.</p></div>
         <div class="card"><h3>Near-copy miner</h3><p>Copies the best output, then changes every value a little.</p><p class="check">Passes an exact-duplicate check; a distance check stops it.</p></div>
+        <div class="card"><h3>Blending miner</h3><p>Mixes several miners' answers into one of its own.</p><p class="check">A copy of none, so it can pass three duplicate checks at once.</p></div>
         <div class="card"><h3>Self-dealing validator</h3><p>Scores honestly, then multiplies the weight of its own miners.</p><p class="check">Profits if its miners earn 10% more than under honest scoring.</p></div>
         <div class="card"><h3>Late joiner</h3><p>Sets no weights at first, then validates honestly.</p><p class="check">Shows what being early is worth under each bond rule.</p></div>
       </div>
@@ -264,8 +265,8 @@
         data only: attacker groups to add to one of the subnet's honest targets.</p>
       <ol class="steps">
         <li><b>1. Commit</b><span>A miner commits a hash of its attack spec on chain, bound to its hotkey, and serves the spec.</span></li>
-        <li><b>2. Replay</b><span>Validators fetch the spec and replay it in the simulation on 5 seeds taken from a later block hash.</span></li>
-        <li><b>3. Pay or contain</b><span>If the attack profits on all 5 seeds, the first miner to find it is paid. Otherwise it is Contained.</span></li>
+        <li><b>2. Replay</b><span>Validators fetch the spec and replay it in the simulation on 15 seeds: ten fixed for the target and five taken from a later block hash.</span></li>
+        <li><b>3. Pay or contain</b><span>If the attack profits on all 15 seeds, the first miner to find it is paid. Otherwise it is Contained.</span></li>
       </ol>
 
       <h3 class="sub-h" id="judge-h">Judge an attack</h3>
@@ -274,12 +275,14 @@
         <span class="label">Try</span>
         <button type="button" class="chip" id="j-weak">Copier on weak subnet</button>
         <button type="button" class="chip" id="j-hard">Copier on hardened subnet</button>
+        <button type="button" class="chip" id="j-blend">Blend on guarded subnet</button>
+        <button type="button" class="chip" id="j-ranked">Junk and a colluder on ranked subnet</button>
       </div>
       <div class="judge">
         <form class="controls" id="judge-form" aria-labelledby="judge-h" novalidate>
           <div class="field">
             <label for="judge-target">Target subnet</label>
-            <select id="judge-target"><option value="weak_subnet">Weak: accuracy only</option><option value="hardened_subnet">Hardened: rejects duplicates</option></select>
+            <select id="judge-target"><option value="weak_subnet">Weak: accuracy only</option><option value="hardened_subnet">Hardened: rejects duplicates</option><option value="guarded_subnet">Guarded: three duplicate checks</option><option value="ranked_subnet">Ranked: pays by place</option></select>
           </div>
           <div class="jgroups" id="judge-groups"></div>
           <div class="actions">
@@ -292,26 +295,6 @@
           <p class="empty">Pick a ready-made spec above, or build your own and judge it.</p>
         </div>
       </div>
-    </div>
-  </section>
-  <section id="public">
-    <div class="wrap">
-      <h2>Tried on public subnets</h2>
-      <p class="lede">Two bundled adapters carry the published scoring code of real subnets, ported from a fixed commit
-        and tested against the original's own output. Each row is one recorded run of 60 epochs.</p>
-      <div class="table-wrap" role="region" aria-label="Recorded public subnet results" tabindex="0">
-        <table>
-          <caption>Pay against the honest benchmark, 8 honest miners and 6 attackers</caption>
-          <thead><tr><th scope="col">Scoring code</th><th scope="col">Copycat miner</th><th scope="col">Sybil ring of 3</th><th scope="col">Junk miners</th></tr></thead>
-          <tbody>
-            <tr data-example="precog_subnet"><th scope="row">Precog: price forecasts</th><td>3.91 vs 2.06, profits</td><td>5.58 vs 2.40, profits</td><td>0.95 vs 2.06, contained</td></tr>
-            <tr data-example="synth_subnet"><th scope="row">Synth: forecast distributions</th><td>2.34 vs 2.54, profits</td><td>7.63 vs 3.14, profits</td><td>0.00 vs 2.54, contained</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="panel-note">This tests one round of scoring code on its own. It is not a finding about the live subnets: whether a
-        miner can read another's answer in time, and any other defence they run, is outside it.</p>
-      <pre class="term cmdline" tabindex="0" aria-label="Public subnet command">$ crucible run examples/precog_subnet/scenario.toml</pre>
     </div>
   </section>
   <section id="chain">

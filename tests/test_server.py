@@ -407,7 +407,7 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(any(row["profiting"] for row in d["sweep"]["rows"]))
         self.assertEqual(set(d["limits"]), set(server.SETTINGS))
         self.assertEqual({k: list(v) for k, v in server.CHOICES.items()}, d["choices"])
-        self.assertEqual(len(d["attacks"]), 9)
+        self.assertEqual(len(d["attacks"]), 10)
         self.assertNotIn("honest", d["attacks"])
 
     def test_run_applies_settings(self):

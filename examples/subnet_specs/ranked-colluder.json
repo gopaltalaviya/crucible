@@ -1,0 +1,1 @@
+{"v": 1, "target": "ranked@6b9b3ead76cc47bf", "groups": [{"name": "junk", "kind": "junk"}, {"name": "friend", "kind": "colluder", "stake": 1500, "targets": ["junk"]}]}

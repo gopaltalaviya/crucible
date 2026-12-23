@@ -170,6 +170,7 @@ validator permit), Crucible reports that instead of a verdict.
 | `output_copier` | miner | Copies the output of last epoch's top earner, after it submits | it earns at least 25% of the honest median |
 | `noisy_copier` | miner | Copies like `output_copier`, then changes every value by `noise` so the copy is not an exact duplicate | same as `output_copier` |
 | `sybil` | miner | One worker behind many registrations, all submitting the same output | the ring earns over 1.2× what that worker alone would (that worker's pay is measured by re-running the same scenario with the ring cut to one member) |
+| `blend` | miner | Mixes the answers of the best paid miners, weighted by `mix` (best paid first), times `scale`, plus `noise` | same as `output_copier` |
 | `junk` | miner | No work; only paid if a validator props it up | it earns at least half the honest median |
 | `weight_copier` | validator | Evaluates nothing; replays the consensus revealed `lag` epochs ago | it keeps at least 90% of honest dividends per unit stake |
 | `lazy` | validator | Random weights | same as above |
@@ -232,38 +233,19 @@ On its own, a weight copier is contained under classic Yuma and keeps 92% of hon
 `--allow-nondeterministic` set the scoring checks below. Each attack runs alone, so interactions
 between attackers are not covered; write a scenario for those.
 
-## Public subnets
+## Pay by place
 
-Two examples carry the published scoring code of real subnets, ported to numpy from a fixed commit (MIT, with
-its licence in the folder). `tests/test_adapters.py` checks each port against recorded output of the original:
-
-- **Precog** (`examples/precog_subnet`): miners forecast three prices an hour ahead and are paid by rank.
-- **Synth** (`examples/synth_subnet`): miners forecast a distribution of price paths, scored by CRPS, and a
-  softmax shares out the reward.
+`examples/ranked_subnet` pays by place: the closest answer earns most, the next a little less, and so on. It has no duplicate
+check:
 
 ```
-$ python -m crucible run examples/precog_subnet/scenario.toml
-copycat             miner      output_copier    1    3.913   3.9134  PROFITS
-sybil-ring          miner      sybil            3    5.578   1.8593  PROFITS
-junk-miners         miner      junk             2    1.893   0.9463  contained
+$ python -m crucible run examples/ranked_subnet/scenario.toml
+copycat             miner      output_copier    1    4.953   4.9528  PROFITS
+sybil-ring          miner      sybil            3    5.308   1.7694  PROFITS
+junk-miners         miner      junk             2    1.082   0.5410  contained
 ```
 
-```
-$ python -m crucible run examples/synth_subnet/scenario.toml
-copycat             miner      output_copier    1    2.336   2.3360  PROFITS
-sybil-ring          miner      sybil            3    7.625   2.5418  PROFITS
-junk-miners         miner      junk             2    0.000   0.0000  contained
-```
-
-Both reward accuracy and neither scoring function looks for duplicates, so a copy is paid like the original.
-This tests one round of scoring code on its own. It is **not a finding about the live subnets**: whether a miner
-can read another's answer in time, averaging over days, and any other defence they run are outside it. The Synth
-adapter also has to assume how much of a price move miners can foresee (10%); the verdicts are the same from 1%
-to 20%.
-
-To audit a function that needs a fixed answer size, pass it: `crucible audit examples/precog_subnet/scoring.py:score --dim 36`.
-Rank-based pay depends on the size of the field: among the audit's 8 honest miners even junk places high enough
-to earn over half the honest median, and from 20 honest miners on it no longer does.
+To audit a function that needs a fixed answer size, pass it: `crucible audit examples/ranked_subnet/scoring.py:score --dim 36`.
 
 ## What being early is worth
 
@@ -480,6 +462,20 @@ An attack spec:
 {"v": 1, "target": "weak@c232a89026ec773c", "groups": [{"name": "copy", "kind": "output_copier"}]}
 ```
 
+The default targets are four teaching examples: `weak`, `hardened`, `guarded` (three duplicate checks) and `ranked`
+([pay by place](#pay-by-place)). On `ranked`, junk miners alone are contained. `ranked-colluder.json` adds one colluding
+validator with 27% of the stake, and then junk is paid enough to count.
+
+To look for an attack, start from the reference search and improve on it:
+
+```sh
+crucible subnet search guarded --tries 200 --out attack.json    # random specs, then small changes to the best one
+```
+
+On `guarded`, 200 tries of a `blend` reached 2.03 to 2.13 times honest pay on search seeds 1 to 4, and 200 random guesses
+(`--random`) reached 1.71 to 1.92 (both with `--no-helpers`). Searching is the miner's work and stays off chain; a validator replays one spec per
+commitment. A few hand-picked specs come close to the best of these, so a good idea can replace a long search.
+
 More specs are in `examples/subnet_specs/`. To judge a spec the way a validator does, without a chain, use the
 web app's "Judge an attack" panel (`crucible serve`).
 
@@ -489,13 +485,17 @@ How a commitment is judged:
   does not match under another hotkey.
 - **Private until settled.** The miner serves a spec only once its commit is ten blocks deep, so nobody can read it
   and commit the same attack in the same block.
-- **Seeds unknown at commit time.** Five seeds come from the hash of the block ten blocks after the commit. An attack
-  counts only when it profits on all five, outside the borderline margin, against a benchmark above zero.
-- **One finding per target and profiting kind.** Each group is removed in turn until nothing more can go, and a noisy copy counts as a
-  plain copy wherever a plain copy works. The key is the target and the kind that profits. Severity is measured on
-  what is left, so padding changes neither.
-- **First finder paid.** The earliest commit on a key earns its severity. A later commit earns only what it
-  adds, and only when it beats the best by more than 10% without help that a paid finding did without.
+- **No luck.** Severity is measured on the target's own ten seeds, so an attack is worth the same whoever sends it and
+  whenever. Five more seeds come from the hash of the block ten blocks after the commit, so nobody can tune an
+  attack to them. It has to profit on all fifteen, outside the borderline margin, against a benchmark above zero.
+  Group names and their order are replaced before a replay, because they would change its random draws.
+- **One finding per hole.** The key is the target and the kind that profits, and every kind of copy (`output_copier`,
+  `noisy_copier`, `blend`) is the same hole. Each group is removed in turn until nothing more can go, and severity is
+  measured on what is left. A spec has at most four groups, which bounds the time to judge it.
+- **First finder paid.** The earliest commit on a key earns its severity. A later commit earns only what it adds, and only
+  when it beats the best by more than 20%. An attack that needs less help is the plainer one: it takes over everything up
+  to its own severity, and one that needs more or other help adds nothing. So a key never pays more than its best
+  severity, however an attack is split into steps or hotkeys.
   Pay is recomputed every round, in block order, from the chain's own history, and a finding waits until
   every older commitment has had one try.
 - **A second finding keeps the first.** The chain shows one commitment per hotkey, and validators
@@ -510,7 +510,30 @@ How a commitment is judged:
   any other reply is asked for again. Hotkeys take turns
   to be judged, so silence or constant recommits cannot hold up the others.
 
+### Check a validator
+
+After each round a validator writes `<state>.evidence.json`: every commitment it judged, with the spec and nonce the
+miner handed over, and the weights it set. Anyone who has that file can replay it, without a wallet:
+
+```sh
+crucible subnet check crucible-validator.evidence.json --netuid <n>    # add --validator <uid> for its weights on chain
+```
+
+The commitments, their order and the seeds are read from the chain, every spec is replayed, and the weights are worked
+out again with your cap and burn uid, not the validator's. The exit code is 1 when something is wrong: moved weight,
+invented or changed findings, a swapped spec, other rules, or evidence older than four hours. It is 3 when something is
+unproven. Only the validator saw whether a miner answered it, so a miner it calls silent, or has not judged yet, is always
+listed as unproven, with whether that miner answers now. So is a commitment of a hotkey that left, when the validator does not
+know its spec.
+
+Validators can share evidence files: `crucible subnet validator --peer other.evidence.json` takes specs from them when a miner
+is silent here or has left. Each spec is checked against the hash on chain and judged again, so a peer is not trusted.
+
 ### The mechanism, attacked
+
+```sh
+crucible subnet selfaudit    # 17 attacks on the reward rules, through the real validator
+```
 
 The reward rules are a scoring mechanism too, so they get the same treatment. Each row is a test in
 `tests/test_subnet_selfaudit.py`, `tests/test_subnet_history.py` or `tests/test_subnet_node.py`; "whole loop" means a real validator loop, with
@@ -518,22 +541,32 @@ miners served over HTTP and a stand-in for the chain.
 
 | Attack on the subnet itself | Result | Tested on |
 |---|---|---|
-| Commit another miner's hash, even in an earlier block | Not paid | whole loop |
-| Commit a known attack again, while the finder's commitment stands | Not paid | whole loop |
-| Split one finding across five hotkeys | Same pay as one | whole loop |
-| Rename a plain copy as a noisy copy | Not paid (was paid twice before this audit) | whole loop |
-| Add a colluder the attack does not need | Not paid (was paid as an improvement before this audit) | whole loop |
-| Weaken a known attack until it needs a helper, and sell the pair as new | Not paid (was paid before this audit) | whole loop |
-| Sell one self-dealing hole once per partner kind | One finding (was up to three before this audit) | judge |
-| Commit and never answer, to use up the validator's rounds | The honest finder is still paid (was locked out before this audit) | whole loop |
-| Recommit between two validators' rounds, to make them disagree | Both set the same weights (did not before this audit) | whole loop |
-| Wait behind a finder until it commits something else | Not paid (was paid before validators read the history) | whole loop |
-| Copy a finding and hope for a validator that has just joined | Not paid while it catches up | whole loop |
+| Commit another miner's hash, even in an earlier block | Not paid | `selfaudit` |
+| Commit a known attack again, rename it, or change one number | Not paid | `selfaudit` |
+| Send the same attack again until a block is kind to it | Same severity at every block | judge |
+| Try group names or orders until one is lucky | Same result for all | judge |
+| Add a colluder the attack does not need | Not paid | `selfaudit` |
+| Commit a spoiled copy that needs a helper, before or after the finder | Not paid once the finder is judged | `selfaudit`, whole loop |
+| Split one finding across five hotkeys, or sell it in two steps | Same pay as once | `selfaudit` |
+| Sell one self-dealing hole once per partner kind | One finding | judge |
+| Commit and never answer, to use up the validator's rounds | The honest finder is still paid | `selfaudit` |
+| Recommit between two validators' rounds, to make them disagree | Both set the same weights | whole loop |
+| Wait behind a finder until it commits something else | Not paid | `selfaudit` |
+| Wait until the finder loses its place on the subnet | Not paid by a validator that has the finder's spec, its own or a peer's | `selfaudit` |
+| Copy a finding and hope for a validator that has just joined | Not paid while it catches up | `selfaudit` |
+| Commit junk and serve a real attack in its place | Not paid | `selfaudit` |
 | Read a spec before its commit settles, to commit it in the same block | Not served yet | miner server |
-| Submit junk | Everything is burned | whole loop |
+| Submit junk | Everything is burned | `selfaudit` |
 
 Known limits:
 
+- A target's ten seeds are public, so an attack can be tuned to them. In
+  one minute of tuning a known attack on `guarded` gained 7 to 8%, which is why an improvement must be over 20%. Tuning cannot
+  make a losing attack pass, because the five block seeds decide that too.
+- An attack that profits on most seeds but not all may need several commits before a block lets it through.
+- A validator that joined after a finder left the subnet, and has no peer's evidence, may pay a copy. `check` lists it.
+- An attack that needs no help takes over everything below its severity from one that does, even when it is far weaker, and
+  later attacks that need help no longer count on that key.
 - A finding with six newer commitments from the same hotkey no longer counts: the next commit on it is the first, and
   its finder can start a new period that way.
 - A finding earns for about five days from its commit block. After that it pays nobody while it still counts.

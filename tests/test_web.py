@@ -1,6 +1,5 @@
 """The web app's page, style and script: self-contained, accessible, honest, with no unsafe DOM sinks."""
 
-import json
 import re
 import shutil
 import subprocess
@@ -171,17 +170,6 @@ class PageTest(unittest.TestCase):
         for ident in re.findall(r'<nav.*?</nav>', HTML, re.S)[0].split('href="#')[1:]:
             self.assertIn(f"go('{ident.split(chr(34))[0]}')", JS)
 
-    def test_public_subnet_figures_are_the_recorded_runs(self):
-        section = re.search(r'<section id="public">(.*?)</section>', HTML, re.S).group(1)
-        snapshots = Path(__file__).resolve().parent / "snapshots"
-        for example in ("precog_subnet", "synth_subnet"):
-            row = re.search(rf'<tr data-example="{example}">(.*?)</tr>', section, re.S).group(1)
-            report = json.loads((snapshots / f"{example}.json").read_text(encoding="utf-8"))
-            cells = {v["group"]: f"{v['score']:.2f} vs {v['benchmark']:.2f}, {'profits' if v['profits'] else 'contained'}"
-                     for v in report["verdicts"] if v["profits"] is not None}
-            self.assertEqual(re.findall(r"<td>(.*?)</td>", row), [cells[g] for g in ("copycat", "sybil-ring", "junk-miners")])
-        self.assertIn("not a finding about the live subnets", section)
-
     def test_small_text_floor(self):
         for size in re.findall(r"font-size:\s*([\d.]+)px", CSS):
             self.assertGreaterEqual(float(size), 12)
@@ -263,7 +251,8 @@ class PageTest(unittest.TestCase):
         self.assertEqual(sorted(re.findall(r'<option value="([\w]+)"', form)), sorted(server.JUDGE_TARGETS))
         self.assertIn("'/api/judge'", JS)
         self.assertIn(f"const JUDGE_MAX_GROUPS = {server.JUDGE_MAX_GROUPS};", JS)
-        for ident in ("judge-add", "judge-run", "judge-groups", "judge-out", "judge-err", "j-weak", "j-hard"):
+        for ident in ("judge-add", "judge-run", "judge-groups", "judge-out", "judge-err", "j-weak", "j-hard", "j-blend",
+                      "j-ranked"):
             self.assertIn(f'id="{ident}"', HTML)
         self.assertRegex(HTML, r'id="judge-out"[^>]*aria-live="polite"')
 
@@ -276,13 +265,29 @@ class PageTest(unittest.TestCase):
         self.assertEqual(js_list("VALIDATOR_ATTACKS"), set(spec.ATTACK_VALIDATOR_KINDS))
         self.assertEqual(js_list("NEEDS_TARGETS"), set(spec.NEEDS_TARGETS))
 
+    def test_judge_presets_are_specs_the_server_accepts(self):
+        """The presets are read out of the script and judged by the server's own code."""
+        import json
+
+        from crucible import server
+        body = re.search(r"const JUDGE_PRESETS = (\{.*?\n  \});", JS, re.S).group(1)
+        body = re.sub(r"([{,]\s*)([a-z]+):", r'\1"\2":', body).replace("'", '"')
+        presets = json.loads(re.sub(r",(\s*\})", r"\1", body))
+        found = {k: [f["kind"] for f in server.judge_payload(v)["findings"]] for k, v in presets.items()}
+        self.assertEqual(found, {"j-weak": ["output_copier"], "j-hard": [], "j-blend": ["blend"], "j-ranked": ["junk"]})
+
+    def test_judge_form_has_the_settings_a_blend_needs(self):
+        self.assertIn("const HAS_NOISE = ['blend', 'noisy_copier'];", JS)
+        self.assertIn("g.mix = mix;", JS)
+        self.assertIn("g.noise = noise;", JS)
+
     def test_judge_result_says_contained_and_that_seeds_are_fixed(self):
-        self.assertIn("Contained: no attack reproduced on all 5 seeds", JS)
+        self.assertIn("Contained: no attack reproduced on all 15 seeds", JS)
         self.assertRegex(JS, r"(?i)fixed demo seeds")
 
     def test_subnet_section_explains_the_flow(self):
         section = re.search(r'<section id="subnet">(.*?)</section>', HTML, re.S).group(1)
-        for word in ("commits a hash", "5 seeds", "first", "Contained"):
+        for word in ("commits a hash", "15 seeds", "first", "Contained"):
             self.assertIn(word, section)
 
 

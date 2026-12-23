@@ -1,8 +1,8 @@
 """Scoring: who found what first, and how emission is split.
 
-A finding is keyed by the target and the kind that profits, so renaming groups, adding counts, or weakening an
-attack until it needs help never makes a new finding. Only the first commit on a key, or a later one that beats
-its severity with no more help, is paid, and only for the improvement."""
+A finding is keyed by the target and the hole it uses, so renaming groups, adding counts, or weakening an attack until it
+needs help never makes a new finding. What a key pays in all is its best severity: first come first served, with
+later finders paid for what they add, and an attack that needs less help put before one that needs more."""
 
 from __future__ import annotations
 
@@ -10,11 +10,17 @@ import hashlib
 import json
 import math
 
-IMPROVE = 0.10   # a later commit must beat the best severity by more than this share to count as better
+CAP = 10.0       # the total score that earns the whole emission; below it the rest is burned
+IMPROVE = 0.20   # a later commit must beat the best severity by more than this share to count as better
+
+
+# Every way to be paid for other miners' answers is one hole in the target, so a cleverer copy is an improvement on the
+# same key: it earns what it adds, and selling an attack in steps never pays more than selling the last step at once.
+SAME_HOLE = {"noisy_copier": "output_copier", "blend": "output_copier"}
 
 
 def finding_key(target_id: str, profiting_kind: str) -> str:
-    body = json.dumps([target_id, profiting_kind], separators=(",", ":"))
+    body = json.dumps([target_id, SAME_HOLE.get(profiting_kind, profiting_kind)], separators=(",", ":"))
     return hashlib.sha256(body.encode()).hexdigest()
 
 
@@ -35,24 +41,27 @@ class Ledger:
             self._entries[at] = (sev, tuple(sorted(set(helpers))))
 
     def credits(self) -> list[tuple[int, str, float]]:
-        """(block, hotkey, credit) per entry: the first on a key earns its severity, a later one only
-        what it adds beyond the best before it, and nothing when it is within seed noise of that best or
-        needs help that some paid finding on the key did without: a helper makes most attacks look worse."""
-        best: dict[str, float] = {}
-        paid: dict[str, list[set[str]]] = {}
-        out = []
+        """(block, hotkey, credit) per entry. Think of a key's severity as a height that is sold once, from the ground up.
+
+        The first finding owns it up to its own severity. A later one that needs the same help owns what it adds on
+        top, if it is more than IMPROVE higher. One that needs less help is the plainer attack: it owns everything up
+        to its severity, and those that needed more keep only what they alone reach. More help, or other help, adds
+        nothing. So what a key pays in all is its best severity, however it is split over commits and hotkeys."""
+        owned: dict[str, list[list]] = {}    # key -> [from, to, helpers, index in out]
+        out: list[tuple[int, str, float]] = []
         for (block, hotkey, key), (sev, helpers) in sorted(self._entries.items()):
-            prior = best.get(key)
-            if prior is None:
-                credit = sev
-            elif sev > prior * (1 + IMPROVE) and all(set(helpers) <= p for p in paid[key]):
-                credit = sev - prior
-            else:
-                credit = 0.0
-            if credit > 0:
-                best[key] = sev
-                paid.setdefault(key, []).append(set(helpers))
-            out.append((block, hotkey, credit))
+            need, paid = set(helpers), owned.setdefault(key, [])
+            top = max((p[1] for p in paid if p[2] == need), default=0.0)
+            out.append((block, hotkey, 0.0))
+            if any(not need <= p[2] for p in paid) or (top and sev <= top * (1 + IMPROVE)):
+                continue
+            for p in paid:
+                if need < p[2]:
+                    p[0] = max(p[0], sev)
+            paid.append([top, sev, need, len(out) - 1])
+        for paid in owned.values():
+            for low, high, _, i in paid:
+                out[i] = (*out[i][:2], max(0.0, high - low))
         return out
 
     def credit(self, key: str, hotkey: str, severity: float, block: int, helpers: tuple[str, ...] = ()) -> float:

@@ -39,17 +39,19 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 (the runtime looks for this
             self._error(500, "internal error")
 
     def do_POST(self):  # noqa: N802
+        length = self.headers.get("Content-Length", "")
+        fits = length.isascii() and length.isdecimal() and len(length) <= 6 and int(length) <= MAX_BODY
+        body = self.rfile.read(int(length)) if fits else b""    # before any refusal: unread data would reset the connection
         path = self.path.split("?")[0]
         if path not in ("/api/run", "/api/judge"):
             return self._error(404, "not found")
         if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
             return self._error(415, "Content-Type must be application/json")
-        length = self.headers.get("Content-Length", "")
-        if not (length.isascii() and length.isdecimal() and len(length) <= 6) or int(length) > MAX_BODY:
+        if not fits:
             return self._error(413, f"body must have a Content-Length of at most {MAX_BODY} bytes")
         try:
             try:
-                payload = json.loads(self.rfile.read(int(length)) or b"null")
+                payload = json.loads(body or b"null")
             except (ValueError, RecursionError):
                 return self._error(400, "body is not valid JSON")
             if path == "/api/judge":

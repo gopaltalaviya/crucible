@@ -70,7 +70,7 @@ def verdicts(r: RunResult) -> list[Verdict]:
             else:
                 # A plug-in sets profit_share; without one it is judged like a copier (no original work).
                 share = float(getattr(g.cls, "profit_share", COPIER_SHARE) if g.cls
-                              else COPIER_SHARE if g.kind in ("output_copier", "noisy_copier") else JUNK_SHARE)
+                              else COPIER_SHARE if g.kind in ("output_copier", "noisy_copier", "blend") else JUNK_SHARE)
                 gained = per >= share * median if median > 0 else per > 0
                 v = Verdict(g.name, g.role, g.kind, g.count, total, per, median, gained,
                             f"{per:.4f} per miner with no original work vs honest median {median:.4f}"

@@ -25,8 +25,9 @@ RUN_KEYS = {"epochs", "seed", "dim", "reshuffle_every", "scoring", "max_scoring_
 # Every setting a group may carry. Each kind reads only some of them; the rest are kept, so a group
 # can switch kind with --set and keep its other settings.
 GROUP_KEYS = {"name", "kind", "role", "count", "stake", "quality", "quality_from", "quality_to",
-              "noise", "lag", "join", "targets", "boost"}
+              "noise", "lag", "join", "targets", "boost", "mix", "scale"}
 NEEDS_TARGETS = {"colluder", "self_dealer"}
+MAX_MIX = 64
 EPOCH_LIMIT = 100_000
 
 
@@ -83,9 +84,12 @@ def _check_params(name: str, raw: dict, extra: frozenset[str] = frozenset()) -> 
             raise ScenarioError(f"group {name}: {key} must be a number in [0, 1], got {raw[key]!r}")
     if "quality_from" in raw and "quality_to" in raw and raw["quality_from"] > raw["quality_to"]:
         raise ScenarioError(f"group {name}: quality_from must not be above quality_to")
-    for key in ("noise", "boost"):
+    for key in ("noise", "boost", "scale"):
         if key in raw and not (_real(raw[key]) and raw[key] >= 0):
             raise ScenarioError(f"group {name}: {key} must be a finite number of at least 0, got {raw[key]!r}")
+    mix = raw.get("mix", [1])
+    if not (isinstance(mix, list) and 1 <= len(mix) <= MAX_MIX and all(_real(w) for w in mix) and any(mix)):
+        raise ScenarioError(f"group {name}: mix must be a list of 1 to {MAX_MIX} numbers, not all zero, got {mix!r}")
     for key, lo in (("lag", 1), ("join", 0)):
         if key in raw:
             try:

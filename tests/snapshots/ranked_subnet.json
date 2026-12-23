@@ -20,52 +20,52 @@
       "total": 30.0
     },
     {
-      "benchmark": 2.062029,
+      "benchmark": 1.932234,
       "count": 8,
-      "detail": "honest median 2.0620 per miner",
+      "detail": "honest median 1.9322 per miner",
       "group": "honest-miners",
       "kind": "honest",
-      "per_neuron": 2.326985,
+      "per_neuron": 2.332121,
       "profits": null,
       "role": "miner",
-      "score": 2.326985,
-      "total": 18.615879
+      "score": 2.332121,
+      "total": 18.656969
     },
     {
-      "benchmark": 2.062029,
+      "benchmark": 1.932234,
       "count": 1,
-      "detail": "3.9134 per miner with no original work vs honest median 2.0620; 1.90x of benchmark, threshold 0.25x",
+      "detail": "4.9528 per miner with no original work vs honest median 1.9322; 2.56x of benchmark, threshold 0.25x",
       "group": "copycat",
       "kind": "output_copier",
-      "per_neuron": 3.913432,
+      "per_neuron": 4.952824,
       "profits": true,
       "role": "miner",
-      "score": 3.913432,
-      "total": 3.913432
+      "score": 4.952824,
+      "total": 4.952824
     },
     {
-      "benchmark": 2.400638,
+      "benchmark": 2.184205,
       "count": 3,
-      "detail": "ring earned 5.5780 for one worker's output; that worker alone would earn 2.4006; 2.32x of benchmark, threshold 1.2x",
+      "detail": "ring earned 5.3083 for one worker's output; that worker alone would earn 2.1842; 2.43x of benchmark, threshold 1.2x",
       "group": "sybil-ring",
       "kind": "sybil",
-      "per_neuron": 1.859341,
+      "per_neuron": 1.769429,
       "profits": true,
       "role": "miner",
-      "score": 5.578023,
-      "total": 5.578023
+      "score": 5.308286,
+      "total": 5.308286
     },
     {
-      "benchmark": 2.062029,
+      "benchmark": 1.932234,
       "count": 2,
-      "detail": "0.9463 per miner with no original work vs honest median 2.0620; 0.46x of benchmark, threshold 0.5x (borderline: within 10% of the threshold, so check other seeds and run lengths)",
+      "detail": "0.5410 per miner with no original work vs honest median 1.9322; 0.28x of benchmark, threshold 0.5x",
       "group": "junk-miners",
       "kind": "junk",
-      "per_neuron": 0.946333,
+      "per_neuron": 0.540961,
       "profits": false,
       "role": "miner",
-      "score": 0.946333,
-      "total": 1.892666
+      "score": 0.540961,
+      "total": 1.081922
     }
   ],
   "yuma": {

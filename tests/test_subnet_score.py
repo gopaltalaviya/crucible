@@ -39,15 +39,16 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(led.credit("k", "bob", 9.0, block=11, helpers=("lazy",)), 0.0)
         self.assertEqual(led.credit("k", "carol", 3.0, block=12), 1.0)      # bob's entry did not raise the bar
 
-    def test_the_same_help_or_less_can_improve(self):
+    def test_less_help_takes_over_and_the_total_is_the_best_severity(self):
         led = Ledger()
         led.credit("k", "alice", 2.0, block=10, helpers=("colluder", "lazy"))
-        self.assertEqual(led.credit("k", "bob", 3.0, block=11, helpers=("lazy",)), 1.0)
+        self.assertEqual(led.credit("k", "bob", 3.0, block=11, helpers=("lazy",)), 3.0)
+        self.assertEqual([c for _, _, c in led.credits()], [0.0, 3.0])
 
     def test_help_dropped_by_a_paid_finding_does_not_count_again(self):
         led = Ledger()
         led.credit("k", "alice", 1.0, block=10, helpers=("colluder",))
-        self.assertEqual(led.credit("k", "bob", 3.0, block=11), 2.0)        # the same hole with no help
+        self.assertEqual(led.credit("k", "bob", 3.0, block=11), 3.0)        # the same hole with no help
         self.assertEqual(led.credit("k", "carol", 4.5, block=12, helpers=("colluder",)), 0.0)
 
     def test_earlier_commit_wins_regardless_of_arrival(self):

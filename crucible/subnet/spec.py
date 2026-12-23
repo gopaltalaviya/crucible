@@ -16,13 +16,14 @@ from ..agents import MINER_KINDS, VALIDATOR_KINDS
 
 SPEC_VERSION = 1
 MAX_SPEC_BYTES = 8192
-MAX_GROUPS = 8
+MAX_GROUPS = 4     # judging takes groups away one at a time, so its cost grows with the square of this
 NONCE_BYTES = 16
 
 ATTACK_MINER_KINDS = frozenset(MINER_KINDS) - {"honest"}
 ATTACK_VALIDATOR_KINDS = frozenset(VALIDATOR_KINDS) - {"honest"}
 NEEDS_TARGETS = frozenset({"colluder", "self_dealer"})
-GROUP_KEYS = frozenset({"name", "kind", "role", "count", "stake", "noise", "lag", "join", "targets", "boost"})
+GROUP_KEYS = frozenset({"name", "kind", "role", "count", "stake", "noise", "lag", "join", "targets", "boost",
+                        "mix", "scale"})
 TOP_KEYS = frozenset({"v", "target", "groups"})
 
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
@@ -30,7 +31,8 @@ TARGET_RE = re.compile(r"[a-z][a-z0-9-]{0,31}@[0-9a-f]{16}")
 
 # (low, high) for every number a group may carry; ints are whole numbers only
 INT_BOUNDS = {"count": (1, 64), "lag": (1, 10), "join": (0, 1000)}
-REAL_BOUNDS = {"stake": (0.0, 1e6), "noise": (0.0, 1.0), "boost": (0.0, 100.0)}
+REAL_BOUNDS = {"stake": (0.0, 1e6), "noise": (0.0, 1.0), "boost": (0.0, 100.0), "scale": (0.0, 2.0)}
+MAX_MIX = 8   # numbers in a blend's mix, each in [-1, 1]
 
 
 class SpecError(ValueError):
@@ -60,7 +62,10 @@ def _is_int(v: Any) -> bool:
 
 
 def _is_real(v: Any) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    try:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    except OverflowError:    # a whole number too long to be a float
+        return False
 
 
 def _group(raw: Any) -> dict:
@@ -93,6 +98,14 @@ def _group(raw: Any) -> dict:
             if not (_is_real(raw[key]) and rlo <= raw[key] <= rhi):
                 raise SpecError(f"group {name}: {key} must be a number in [{rlo:g}, {rhi:g}], got {raw[key]!r}")
             out[key] = float(raw[key])
+    if "mix" in raw:
+        mix = raw["mix"]
+        if not (isinstance(mix, list) and 1 <= len(mix) <= MAX_MIX and all(_is_real(w) and -1 <= w <= 1 for w in mix)
+                and any(mix)):
+            raise SpecError(f"group {name}: mix must be a list of 1 to {MAX_MIX} numbers in [-1, 1], not all zero")
+        out["mix"] = [float(w) for w in mix]
+    elif kind == "blend":
+        raise SpecError(f"group {name}: a blend needs a mix")
     out.setdefault("count", 1)
     if role == "validator" and not out.get("stake", 0.0) > 0:
         raise SpecError(f"group {name}: a validator attack needs a positive stake")

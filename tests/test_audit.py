@@ -38,13 +38,13 @@ class AuditTest(unittest.TestCase):
             self.assertEqual(seen, {(a.name, r) for a in ATTACKS for r, _ in BOND_RULES})
 
     def test_dim_sets_the_size_of_each_answer(self):
-        precog = f"{EXAMPLES / 'precog_subnet' / 'scoring.py'}:score"
-        code, _, err = call("audit", precog, "--epochs", "5")
+        ranked = f"{EXAMPLES / 'ranked_subnet' / 'scoring.py'}:score"
+        code, _, err = call("audit", ranked, "--epochs", "5")
         self.assertEqual(code, 2)
         self.assertIn("dim = 36", err)
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder) / "audit.json"
-            code, out, err = call("audit", precog, "--epochs", "5", "--dim", "36", "--json", str(report))
+            code, out, err = call("audit", ranked, "--epochs", "5", "--dim", "36", "--json", str(report))
             self.assertEqual((code, err), (0, ""))
             self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["dim"], 36)
         self.assertEqual(call("audit", WEAK, "--dim", "0")[0], 2)

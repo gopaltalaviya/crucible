@@ -99,7 +99,7 @@ class World:
 
         truth = rng.normal(0.0, 1.0, dim)
         ctx = Context(truth=truth, outputs=np.zeros((n_m, dim)), submitted=np.zeros(n_m, bool),
-                      last_incentive=self.last_incentive, consensus_history=self.history)
+                      last_incentive=self.last_incentive, consensus_history=self.history, groups=self.miner_groups)
         order = np.zeros(n_m, dtype=int)
         sequence = [i for phase in (0, 1)
                     for i in rng.permutation([m.uid for m in miners if m.phase == phase])]

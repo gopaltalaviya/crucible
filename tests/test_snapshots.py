@@ -55,11 +55,11 @@ class SnapshotTest(unittest.TestCase):
     def test_plugin_subnet(self):
         self.check("plugin_subnet")
 
-    def test_precog_subnet(self):
-        self.check("precog_subnet")
+    def test_guarded_subnet(self):
+        self.check("guarded_subnet")
 
-    def test_synth_subnet(self):
-        self.check("synth_subnet")
+    def test_ranked_subnet(self):
+        self.check("ranked_subnet")
 
     def test_every_example_has_a_snapshot_test(self):
         examples = {p.parent.name for p in (ROOT / "examples").glob("*/scenario.toml")}

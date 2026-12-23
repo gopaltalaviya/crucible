@@ -4,6 +4,7 @@ Miners and validators run on Linux (or WSL2); the SDK does not support mining or
 
 from __future__ import annotations
 
+import ipaddress
 from typing import Any
 
 from .protocol import parse_commit
@@ -17,19 +18,34 @@ def _bt() -> Any:
     return bittensor
 
 
+def _storage() -> Any:
+    from bittensor._generated import storage   # the SDK's typed names for what the chain stores
+    return storage.SubtensorModule
+
+
+def address(axon: Any) -> str | None:
+    """http://ip:port from what a miner stored on chain, or None when it is not an address."""
+    try:
+        ip, port = axon["ip"], axon["port"]
+        kind = {4: ipaddress.IPv4Address, 6: ipaddress.IPv6Address}[axon["ip_type"]]
+        if not (isinstance(ip, int) and ip > 0 and isinstance(port, int) and 0 < port < 65536):
+            return None
+        host = kind(ip)
+    except (TypeError, KeyError, ValueError):
+        return None
+    return f"http://[{host}]:{port}" if host.version == 6 else f"http://{host}:{port}"
+
+
 class BittensorChain:
     """What the validator reads and writes, on one subnet."""
 
-    def __init__(self, network: str, netuid: int, wallet: str, hotkey: str):
+    def __init__(self, network: str, netuid: int, wallet: str | None = None, hotkey: str | None = None):
         bt = _bt()
         self.bt, self.netuid = bt, netuid
         self.sub = bt.Subtensor(network, retry_forever=True)
-        self.wallet = bt.Wallet(name=wallet, hotkey=hotkey)
-        self._mg = None
-
-    def _metagraph(self):
-        self._mg = self.sub.subnets.metagraph(self.netuid, commitments=False)
-        return self._mg
+        self.wallet: Any = bt.Wallet(name=wallet, hotkey=hotkey) if wallet else None    # reading needs none
+        self.store = _storage()
+        self.urls: dict[int, str | None] = {}
 
     def current_block(self) -> int:
         return int(self.sub.finalized_block)     # never judge on a block that may still be replaced
@@ -37,13 +53,21 @@ class BittensorChain:
     def block_hash(self, n: int) -> str:
         return self.sub.block_info(n).hash
 
-    def commitments(self, block: int) -> list[tuple[int, str, int, str]]:
-        uids = {n.hotkey: n.uid for n in self._metagraph().neurons}
-        out = []
-        for hotkey, c in self.sub.subnets.commitments(self.netuid, block=block).items():
-            if hotkey in uids:      # .data, as in `commitment` below: the plain text, never a sealed one revealed later
-                out.append((uids[hotkey], hotkey, int(c.block), c.data if isinstance(c.data, str) else ""))
-        return out
+    def commitments(self, block: int) -> list[tuple[int | None, str, int, str]]:
+        """(uid, hotkey, commit block, text) for every commitment shown at that block; no uid when the hotkey has left.
+
+        Keys and addresses are read on their own. The SDK's metagraph turns every address into text at once, so one miner
+        with an address that is none would make the whole read fail, for every validator."""
+        view = self.sub.at(block)
+        uids = {str(hotkey): int(uid) for uid, hotkey in view.query_map(self.store.Keys, [self.netuid])}
+        self.urls = {uids[str(h)]: address(a) for h, a in view.query_map(self.store.Axons, [self.netuid]) if str(h) in uids}
+        shown = self.sub.subnets.commitments(self.netuid, block=block)
+        if shown and not uids.keys() & shown.keys() and any(
+                view.query(self.store.Uids, [self.netuid, h]) is not None for h in shown):
+            raise RuntimeError("the chain's hotkeys could not be matched to its commitments; is this SDK version supported?")
+        return [(uids.get(hotkey), hotkey, int(c.block), c.data if isinstance(c.data, str) else "")
+                # .data, as in `commitment` below: the plain text, never a sealed one revealed later
+                for hotkey, c in shown.items()]
 
     def commitment(self, hotkey: str, block: int) -> tuple[int, str] | None:
         """What the chain showed for the hotkey at that block, as (commit block, text). Blocks older than the node
@@ -52,9 +76,16 @@ class BittensorChain:
         return None if c is None else (int(c.block), c.data if isinstance(c.data, str) else "")
 
     def endpoint(self, uid: int) -> str | None:
-        mg = self._mg or self._metagraph()
-        axon = next((n.axon for n in mg.neurons if n.uid == uid), None)
-        return f"http://{axon}" if axon else None
+        """The miner's address at the block `commitments` last read."""
+        return self.urls.get(uid)
+
+    def weights_of(self, uid: int) -> dict[int, float]:
+        """The weights a validator has on chain now, as shares of 1."""
+        return self.sub.weights.weights(self.netuid).get(uid, {})
+
+    def hides_weights(self) -> bool:
+        """Whether the subnet uses commit-reveal, so a validator's newest weights show only after a while."""
+        return bool(self.sub.subnets.commit_reveal_enabled(self.netuid))
 
     def set_weights(self, w: dict[int, float]) -> None:
         self.sub.execute(self.bt.SetWeights(netuid=self.netuid, uids=list(w), weights=list(w.values())),

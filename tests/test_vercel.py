@@ -1,3 +1,4 @@
+import io
 import json
 import threading
 import unittest
@@ -16,6 +17,7 @@ class VercelEntryTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("vercel_entry", ROOT / "api" / "index.py")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
+        cls.handler = mod.handler
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), mod.handler)
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
@@ -46,6 +48,16 @@ class VercelEntryTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as e:
             self.post(b"{}", "text/plain")
         self.assertEqual(e.exception.code, 415)
+
+    def test_a_refused_body_is_read_first(self):
+        """Closing a connection with unread data resets it, and the caller may never see the answer."""
+        for path, ctype, status in (("/api/run", "text/plain", 415), ("/api/other", "application/json", 404)):
+            h = self.handler.__new__(self.handler)
+            h.path, h.rfile, sent = path, io.BytesIO(b"{}"), []
+            h.headers = {"Content-Type": ctype, "Content-Length": "2"}
+            h._send = lambda code, body, sent=sent: sent.append(code)
+            h.do_POST()
+            self.assertEqual((sent, h.rfile.read()), ([status], b""), path)
 
     def test_unknown_path_is_404(self):
         with self.assertRaises(urllib.error.HTTPError) as e:

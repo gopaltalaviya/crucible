@@ -64,8 +64,9 @@ CHOICES = {
 ONLY_ON = {"run.scoring": "near_copy_subnet"}   # the scoring functions named above exist in this example only
 SWEEP_PARAM, SWEEP_VALUES = "colluder.stake", (1500, 3000, 4500, 6000, 8000)
 MAX_BODY = 4096
-JUDGE_TARGETS = {"weak_subnet": "weak", "hardened_subnet": "hardened"}
-JUDGE_MAX_GROUPS = 4   # the full subnet takes 8; a page visitor gets fewer, so one request stays a few seconds
+JUDGE_TARGETS = {"weak_subnet": "weak", "hardened_subnet": "hardened", "guarded_subnet": "guarded",
+                 "ranked_subnet": "ranked"}
+JUDGE_MAX_GROUPS = 4   # as on the subnet, so one request stays a few seconds
 DEMO_SEEDS = seeds_from("0x" + "00" * 31 + "01")   # fixed, so the page gives the same answer every time
 MAX_RESPONSE = 512 * 1024
 LINGER_SECONDS, LINGER_BYTES = 1.0, 1 << 20

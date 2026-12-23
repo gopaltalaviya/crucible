@@ -48,9 +48,8 @@ class ReadmeTest(unittest.TestCase):
     def test_the_plugin_line_is_what_the_cli_prints(self):
         self.check_block("run examples/plugin_subnet/scenario.toml", "run", str(ROOT / "examples" / "plugin_subnet"))
 
-    def test_the_public_subnet_lines_are_what_the_cli_prints(self):
-        for example in ("precog_subnet", "synth_subnet"):
-            self.check_block(f"run examples/{example}/scenario.toml", "run", str(ROOT / "examples" / example), at_least=3)
+    def test_the_ranked_lines_are_what_the_cli_prints(self):
+        self.check_block("run examples/ranked_subnet/scenario.toml", "run", str(ROOT / "examples" / "ranked_subnet"), at_least=3)
 
     def test_the_audit_lines_are_what_the_cli_prints(self):
         self.check_block("audit examples/hardened_subnet/scoring.py:score",

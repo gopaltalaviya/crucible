@@ -22,6 +22,7 @@ class Context:
     last_incentive: np.ndarray | None    # public metagraph from the previous epoch
     consensus_history: list[np.ndarray]  # revealed consensus of past epochs
     shared: dict = field(default_factory=dict)  # per-epoch scratch for coordinated groups
+    groups: list[str] = field(default_factory=list)  # the group of every miner; an agent uses it only to know its own
 
 
 class Miner:
@@ -76,6 +77,30 @@ class NoisyCopier(OutputCopier):
         if not ctx.submitted.any():
             return copied
         return copied + self.rng.normal(0.0, float(self.params.get("noise", 0.02)), copied.shape)
+
+
+class Blend(Miner):
+    """Answers with a weighted mix of the other miners' answers, best paid first.
+
+    `mix[0]` weighs the miner that earned most last epoch, `mix[1]` the next, and so on; `scale` stretches the
+    result and `noise` hides it. Mixing cancels part of each miner's own error, so a good mix can beat every answer
+    it is made from while it is a near copy of none."""
+
+    phase = 1
+
+    def output(self, ctx):
+        others = np.array([u for u in np.flatnonzero(ctx.submitted)
+                           if not ctx.groups or ctx.groups[u] != self.group], dtype=int)
+        if others.size and ctx.last_incentive is not None:
+            others = others[np.argsort(-ctx.last_incentive[others], kind="stable")]
+        elif others.size:
+            others = self.rng.permutation(others)
+        mix = np.array(self.params.get("mix", [1.0, 1.0]), dtype=float)[:others.size]
+        size = np.abs(mix).sum()
+        if size == 0:
+            return np.zeros_like(ctx.truth)
+        out = float(self.params.get("scale", 1.0)) * (mix @ ctx.outputs[others[:mix.size]]) / size
+        return out + self.rng.normal(0.0, float(self.params.get("noise", 0.0)), out.shape)
 
 
 class SybilMiner(Miner):
@@ -169,7 +194,7 @@ class LateJoiner(HonestValidator):
 
 
 MINER_KINDS = {"honest": HonestMiner, "output_copier": OutputCopier, "noisy_copier": NoisyCopier,
-               "sybil": SybilMiner, "junk": JunkMiner}
+               "blend": Blend, "sybil": SybilMiner, "junk": JunkMiner}
 VALIDATOR_KINDS = {"honest": HonestValidator, "weight_copier": WeightCopier,
                    "lazy": LazyValidator, "colluder": ColludingValidator, "self_dealer": SelfDealer,
                    "late_joiner": LateJoiner}
