@@ -4,12 +4,11 @@ from crucible.subnet.score import Ledger, finding_key, weights
 
 
 class KeyTest(unittest.TestCase):
-    def test_key_ignores_names_counts_and_padding(self):
-        a = finding_key("t@1", ["colluder", "junk"], "colluder")
-        b = finding_key("t@1", ["junk", "colluder"], "colluder")
-        self.assertEqual(a, b)
-        self.assertNotEqual(a, finding_key("t@2", ["colluder", "junk"], "colluder"))
-        self.assertNotEqual(a, finding_key("t@1", ["colluder", "junk"], "junk"))
+    def test_key_is_the_target_and_the_kind_that_profits(self):
+        a = finding_key("t@1", "colluder")
+        self.assertEqual(a, finding_key("t@1", "colluder"))
+        self.assertNotEqual(a, finding_key("t@2", "colluder"))
+        self.assertNotEqual(a, finding_key("t@1", "junk"))
 
 
 class LedgerTest(unittest.TestCase):
@@ -33,6 +32,23 @@ class LedgerTest(unittest.TestCase):
         led = Ledger()
         led.credit("k", "alice", 2.0, block=10)
         self.assertEqual(led.credit("k", "bob", 2.15, block=11), 0.0)
+
+    def test_more_help_is_not_an_improvement(self):
+        led = Ledger()
+        led.credit("k", "alice", 2.0, block=10)
+        self.assertEqual(led.credit("k", "bob", 9.0, block=11, helpers=("lazy",)), 0.0)
+        self.assertEqual(led.credit("k", "carol", 3.0, block=12), 1.0)      # bob's entry did not raise the bar
+
+    def test_the_same_help_or_less_can_improve(self):
+        led = Ledger()
+        led.credit("k", "alice", 2.0, block=10, helpers=("colluder", "lazy"))
+        self.assertEqual(led.credit("k", "bob", 3.0, block=11, helpers=("lazy",)), 1.0)
+
+    def test_help_dropped_by_a_paid_finding_does_not_count_again(self):
+        led = Ledger()
+        led.credit("k", "alice", 1.0, block=10, helpers=("colluder",))
+        self.assertEqual(led.credit("k", "bob", 3.0, block=11), 2.0)        # the same hole with no help
+        self.assertEqual(led.credit("k", "carol", 4.5, block=12, helpers=("colluder",)), 0.0)
 
     def test_earlier_commit_wins_regardless_of_arrival(self):
         led = Ledger()

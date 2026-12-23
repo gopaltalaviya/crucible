@@ -18,6 +18,7 @@ class FakeChain:
     def __init__(self):
         self.block = 100
         self.commits = []      # (uid, hotkey, block, text)
+        self.history = {}      # hotkey -> {block: text}: everything it ever committed
         self.urls = {}
         self.weights = None
 
@@ -27,8 +28,14 @@ class FakeChain:
     def block_hash(self, n):
         return "0x" + f"{n:064x}"
 
-    def commitments(self):
+    def commitments(self, block):
         return list(self.commits)
+
+    def record(self, hotkey, block, text):
+        self.history.setdefault(hotkey, {})[block] = text
+
+    def commitment(self, hotkey, block):
+        return max(((b, t) for b, t in self.history.get(hotkey, {}).items() if b <= block), default=None)
 
     def endpoint(self, uid):
         return self.urls.get(uid)
@@ -56,7 +63,9 @@ class ProtocolTest(unittest.TestCase):
                 parse_commit(bad)
 
 
-class NodeTest(unittest.TestCase):
+class NodeCase(unittest.TestCase):
+    """A validator, a fake chain and miners serving real HTTP on this machine."""
+
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.t = load_target(ROOT / "weak_subnet", "weak")
@@ -72,6 +81,7 @@ class NodeTest(unittest.TestCase):
         folder = Path(self.dir.name) / hotkey
         text = prepare(folder, json.dumps({"v": 1, "target": self.t.id, "groups": groups}), hotkey, self.t.limits)
         self.chain.commits.append((uid, hotkey, block, text))
+        self.chain.record(hotkey, block, text)
         if serve:
             m = Miner(folder)
             self.miners.append(m)
@@ -82,6 +92,8 @@ class NodeTest(unittest.TestCase):
         return Validator(self.chain, {self.t.id: self.t}, Path(self.dir.name) / "ledger.json", burn_uid=0, cap=5.0,
                          allow_private=True)
 
+
+class NodeTest(NodeCase):
     def test_finder_paid_copier_not(self):
         self.miner(1, "alice", COPY, block=10)
         self.miner(2, "bob", COPY, block=20)
@@ -120,7 +132,7 @@ class NodeTest(unittest.TestCase):
         v.step()
         self.assertEqual(self.chain.weights, first)
 
-    def test_bad_server_reply_is_ignored(self):
+    def test_unreachable_miner_is_ignored(self):
         self.miner(1, "alice", COPY, block=10)
         self.chain.urls[1] = "http://127.0.0.1:9"        # nothing listens there
         self.validator().step()

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -11,6 +13,9 @@ from .spec import SpecError
 from .targets import load_target
 
 DEFAULT_TARGETS = ("weak=examples/weak_subnet", "hardened=examples/hardened_subnet")
+
+
+SS58_RE = re.compile(r"[1-9A-HJ-NP-Za-km-z]{47,48}")
 
 
 def _targets(pairs):
@@ -37,6 +42,8 @@ def cmd_prepare(args) -> int:
     from .miner import prepare
     text = Path(args.spec).read_text(encoding="utf-8")
     try:
+        if not SS58_RE.fullmatch(args.hotkey):
+            raise SpecError("--hotkey must be the hotkey's address (ss58), not its wallet name")
         head = json.loads(text)
         target = _targets(args.target).get(head.get("target") if isinstance(head, dict) else None)
         if target is None:
@@ -50,19 +57,58 @@ def cmd_prepare(args) -> int:
 
 def cmd_commit(args) -> int:
     from .btchain import commit
-    commit(args.network, args.netuid, args.wallet, args.hotkey, args.text)
+    from .protocol import ProtocolError
+    try:
+        commit(args.network, args.netuid, args.wallet, args.hotkey, args.text)
+    except ProtocolError as e:
+        print(f"crucible: {e}", file=sys.stderr)
+        return 2
     return 0
 
 
 def cmd_miner(args) -> int:
-    from .miner import make_server
+    from .btchain import BittensorChain
+    from .miner import make_server, on_chain
     if args.announce_ip:
         from .btchain import announce
         announce(args.network, args.netuid, args.wallet, args.hotkey, args.announce_ip, args.port)
-    server = make_server(args.specs, args.host, args.port)
-    print(f"serving specs from {args.specs} on {args.host}:{server.server_address[1]}")
-    server.serve_forever()
-    return 0
+    chain = BittensorChain(args.network, args.netuid, args.wallet, args.hotkey)
+    address = chain.wallet.hotkey.ss58_address
+    released: set[str] = set()
+    known: dict = {}
+    server = make_server(args.specs, args.host, args.port, released)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print(f"serving specs from {args.specs} on {args.host}:{server.server_address[1]}", flush=True)
+    while True:
+        try:
+            for digest in on_chain(chain, address, known):
+                if digest not in released:
+                    released.add(digest)
+                    print(f"now serving {digest}", flush=True)
+        except Exception as e:   # the node, not the specs: keep serving what is out already
+            print(f"crucible: cannot read the chain, trying again: {e}", file=sys.stderr, flush=True)
+        time.sleep(12)
+
+
+def run_rounds(v, interval: float, limit: int = 0) -> int:
+    """Run the validator, `limit` rounds or for ever. A round that fails is reported and the next one still runs.
+    Returns 1 when the last round failed."""
+    done = 0
+    while True:
+        wait = interval
+        try:
+            w = v.step()
+            print(f"weights {w}" if w else "catching up on older commitments, no weights set yet", flush=True)
+            code = 0
+            if not w:
+                wait = min(1, interval)
+        except Exception as e:
+            print(f"crucible: round failed, no weights set: {e}", file=sys.stderr, flush=True)
+            code = 1
+        done += 1
+        if done == limit:
+            return code
+        time.sleep(wait)
 
 
 def cmd_validator(args) -> int:
@@ -71,12 +117,7 @@ def cmd_validator(args) -> int:
     chain = BittensorChain(args.network, args.netuid, args.wallet, args.hotkey)
     v = Validator(chain, _targets(args.target), args.state, burn_uid=args.burn_uid, cap=args.cap,
                   allow_private=args.allow_private)
-    while True:
-        w = v.step()
-        print(f"block {chain.current_block()}: weights {w}", flush=True)
-        if args.once:
-            return 0
-        time.sleep(args.interval)
+    return run_rounds(v, args.interval, 1 if args.once else 0)
 
 
 def _node(p, wallet: bool = True):

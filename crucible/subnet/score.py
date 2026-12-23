@@ -1,8 +1,8 @@
 """Scoring: who found what first, and how emission is split.
 
-A finding is keyed by the target, the attacker kinds the attack truly needs and the kind that profits,
-so renaming groups, adding counts or padding with useless groups never makes a new finding. Only the
-first commit on a key, or a later one that beats its severity, is paid, and only for the improvement."""
+A finding is keyed by the target and the kind that profits, so renaming groups, adding counts, or weakening an
+attack until it needs help never makes a new finding. Only the first commit on a key, or a later one that beats
+its severity with no more help, is paid, and only for the improvement."""
 
 from __future__ import annotations
 
@@ -13,63 +13,62 @@ import math
 IMPROVE = 0.10   # a later commit must beat the best severity by more than this share to count as better
 
 
-def finding_key(target_id: str, needed_kinds: list[str], profiting_kind: str) -> str:
-    body = json.dumps([target_id, sorted(set(needed_kinds)), profiting_kind], separators=(",", ":"))
+def finding_key(target_id: str, profiting_kind: str) -> str:
+    body = json.dumps([target_id, profiting_kind], separators=(",", ":"))
     return hashlib.sha256(body.encode()).hexdigest()
 
 
 class Ledger:
-    """Every judged finding. Pay is recomputed from the whole ledger in (block, hotkey) order, so the
-    order in which validators happen to judge commitments never changes who is paid."""
+    """The judged findings of every commitment that counts. Pay is recomputed from all of them in
+    (block, hotkey) order, so the order in which validators happen to judge never changes who is paid."""
 
     def __init__(self) -> None:
-        self._entries: dict[tuple[int, str, str], float] = {}   # (block, hotkey, key) -> severity
+        # (block, hotkey, key) -> severity, and the other attacker kinds it needed
+        self._entries: dict[tuple[int, str, str], tuple[float, tuple[str, ...]]] = {}
 
-    def add(self, key: str, hotkey: str, severity: float, block: int) -> None:
+    def add(self, key: str, hotkey: str, severity: float, block: int, helpers: tuple[str, ...] = ()) -> None:
         if not (math.isfinite(severity) and severity > 0):
             return
         sev = round(severity, 6)   # equal on every platform before the improvement test compares it
         at = (block, hotkey, key)
-        self._entries[at] = max(sev, self._entries.get(at, 0.0))
+        if at not in self._entries or sev > self._entries[at][0]:
+            self._entries[at] = (sev, tuple(sorted(set(helpers))))
 
     def credits(self) -> list[tuple[int, str, float]]:
         """(block, hotkey, credit) per entry: the first on a key earns its severity, a later one only
-        what it adds beyond the best before it, and nothing when it is within seed noise of that best."""
+        what it adds beyond the best before it, and nothing when it is within seed noise of that best or
+        needs help that some paid finding on the key did without: a helper makes most attacks look worse."""
         best: dict[str, float] = {}
+        paid: dict[str, list[set[str]]] = {}
         out = []
-        for (block, hotkey, key), sev in sorted(self._entries.items()):
+        for (block, hotkey, key), (sev, helpers) in sorted(self._entries.items()):
             prior = best.get(key)
             if prior is None:
                 credit = sev
-            elif sev > prior * (1 + IMPROVE):
+            elif sev > prior * (1 + IMPROVE) and all(set(helpers) <= p for p in paid[key]):
                 credit = sev - prior
             else:
                 credit = 0.0
-            best[key] = max(sev, prior or 0.0)
+            if credit > 0:
+                best[key] = sev
+                paid.setdefault(key, []).append(set(helpers))
             out.append((block, hotkey, credit))
         return out
 
-    def credit(self, key: str, hotkey: str, severity: float, block: int) -> float:
+    def credit(self, key: str, hotkey: str, severity: float, block: int, helpers: tuple[str, ...] = ()) -> float:
         """Add an entry and return what it earns given everything in the ledger now."""
-        self.add(key, hotkey, severity, block)
+        self.add(key, hotkey, severity, block, helpers)
         return sum(c for b, h, c in self.credits() if b == block and h == hotkey) if severity > 0 else 0.0
 
     def best(self, key: str) -> tuple[float, str] | None:
-        rows = [(sev, -b, h) for (b, h, k), sev in self._entries.items() if k == key]
+        rows = [(sev, -b, h) for (b, h, k), (sev, _) in self._entries.items() if k == key]
         if not rows:
             return None
         sev, _, hotkey = max(rows, key=lambda r: (r[0], r[1]))
         return sev, hotkey
 
     def to_list(self) -> list:
-        return [[b, h, k, sev] for (b, h, k), sev in sorted(self._entries.items())]
-
-    @classmethod
-    def from_list(cls, rows: list) -> Ledger:
-        led = cls()
-        for b, h, k, sev in rows:
-            led.add(str(k), str(h), float(sev), int(b))
-        return led
+        return [[b, h, k, sev, list(helpers)] for (b, h, k), (sev, helpers) in sorted(self._entries.items())]
 
     def digest(self) -> str:
         return hashlib.sha256(json.dumps(self.to_list(), separators=(",", ":")).encode()).hexdigest()

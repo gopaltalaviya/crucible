@@ -148,20 +148,24 @@ class ValidatorAbuseTest(NodeTest):
         self.miner(1, "alice", COPY, block=10)
         real = self.chain.block_hash
         self.chain.block_hash = lambda n: (_ for _ in ()).throw(RuntimeError("pruned"))
-        self.validator().step()
-        self.assertEqual(self.chain.weights, {0: 1.0})
+        with self.assertRaises(RuntimeError):
+            self.validator().step()
+        self.assertIsNone(self.chain.weights)        # nothing is set on a guess
         self.chain.block_hash = real
         self.validator().step()
         self.assertIn(1, self.chain.weights)
 
-    def test_quick_recommit_is_ignored(self):
-        self.miner(1, "alice", [{"name": "j", "kind": "junk"}], block=10)
-        self.validator().step()
-        self.chain.commits.clear()
-        self.miner(1, "alice", COPY, block=20)       # inside the cooldown after a judged commitment
+    def test_a_recommit_keeps_the_finding_before_it(self):
+        self.miner(1, "alice", COPY, block=20)
         self.chain.block = 300
         self.validator().step()
-        self.assertEqual(self.chain.weights, {0: 1.0})
+        first = self.chain.weights
+        self.assertIn(1, first)
+        self.chain.commits.clear()
+        self.miner(1, "alice", [{"name": "j", "kind": "junk"}], block=290)   # the chain now shows only this one
+        self.chain.block = 310
+        self.validator().step()
+        self.assertEqual(self.chain.weights, first)
 
 
 if __name__ == "__main__":

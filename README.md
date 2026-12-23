@@ -469,8 +469,8 @@ the attacks that reproduce.
 ```sh
 crucible subnet targets                                     # target ids and how large an attack may be
 crucible subnet prepare attack.json --hotkey <ss58> --specs specs/    # prints the text to commit
+crucible subnet miner --netuid <n> --wallet <w> --hotkey <hk> --specs specs/ --announce-ip <public ip>    # keep it running
 crucible subnet commit --netuid <n> --wallet <w> --hotkey <hk> --text <text>
-crucible subnet miner --netuid <n> --wallet <w> --hotkey <hk> --specs specs/ --announce-ip <public ip>
 crucible subnet validator --netuid <n> --wallet <w> --hotkey <hk>
 ```
 
@@ -487,19 +487,62 @@ How a commitment is judged:
 
 - **Bound to the miner.** The hash covers the spec, the miner's hotkey and a random nonce. A copied hash
   does not match under another hotkey.
-- **Seeds nobody picks.** Five seeds come from the hash of the block ten blocks after the commit. An attack
+- **Private until settled.** The miner serves a spec only once its commit is ten blocks deep, so nobody can read it
+  and commit the same attack in the same block.
+- **Seeds unknown at commit time.** Five seeds come from the hash of the block ten blocks after the commit. An attack
   counts only when it profits on all five, outside the borderline margin, against a benchmark above zero.
-- **One finding per attack.** Each group is removed in turn until nothing more can go, so padding never
-  changes the finding's key. The key is the target, the attacker kinds the attack needs and the kind that
-  profits.
+- **One finding per target and profiting kind.** Each group is removed in turn until nothing more can go, and a noisy copy counts as a
+  plain copy wherever a plain copy works. The key is the target and the kind that profits. Severity is measured on
+  what is left, so padding changes neither.
 - **First finder paid.** The earliest commit on a key earns its severity. A later commit earns only what it
-  adds, and only when it beats the best by more than 10%. Pay is recomputed from the whole ledger in block
-  order every round.
+  adds, and only when it beats the best by more than 10% without help that a paid finding did without.
+  Pay is recomputed every round, in block order, from the chain's own history, and a finding waits until
+  every older commitment has had one try.
+- **A second finding keeps the first.** The chain shows one commitment per hotkey, and validators
+  read what each one replaced from the state of the block before it. A hotkey's latest six count. Older blocks may
+  need an archive node: the SDK uses the public ones by itself on mainnet. A validator that cannot read the history
+  sets no weights until it can, and a new one sets none until it has tried every commitment it found. A restarted miner
+  that cannot read its own history serves only its newest spec. Keep serving the older specs.
 - **Idle means burned.** Weights are `score / max(total, cap)`. The rest goes to the burn uid, so a quiet
   subnet pays nobody.
 - **Hostile miners expected.** Specs are bounded before anything runs. Fetches have one total deadline, no
-  redirects, a size cap and public addresses only. A bad reply settles only its own commitment. A hotkey's
-  recommits wait one tempo.
+  redirects, a size cap and public addresses only. Only the committed spec settles a commitment;
+  any other reply is asked for again. Hotkeys take turns
+  to be judged, so silence or constant recommits cannot hold up the others.
+
+### The mechanism, attacked
+
+The reward rules are a scoring mechanism too, so they get the same treatment. Each row is a test in
+`tests/test_subnet_selfaudit.py`, `tests/test_subnet_history.py` or `tests/test_subnet_node.py`; "whole loop" means a real validator loop, with
+miners served over HTTP and a stand-in for the chain.
+
+| Attack on the subnet itself | Result | Tested on |
+|---|---|---|
+| Commit another miner's hash, even in an earlier block | Not paid | whole loop |
+| Commit a known attack again, while the finder's commitment stands | Not paid | whole loop |
+| Split one finding across five hotkeys | Same pay as one | whole loop |
+| Rename a plain copy as a noisy copy | Not paid (was paid twice before this audit) | whole loop |
+| Add a colluder the attack does not need | Not paid (was paid as an improvement before this audit) | whole loop |
+| Weaken a known attack until it needs a helper, and sell the pair as new | Not paid (was paid before this audit) | whole loop |
+| Sell one self-dealing hole once per partner kind | One finding (was up to three before this audit) | judge |
+| Commit and never answer, to use up the validator's rounds | The honest finder is still paid (was locked out before this audit) | whole loop |
+| Recommit between two validators' rounds, to make them disagree | Both set the same weights (did not before this audit) | whole loop |
+| Wait behind a finder until it commits something else | Not paid (was paid before validators read the history) | whole loop |
+| Copy a finding and hope for a validator that has just joined | Not paid while it catches up | whole loop |
+| Read a spec before its commit settles, to commit it in the same block | Not served yet | miner server |
+| Submit junk | Everything is burned | whole loop |
+
+Known limits:
+
+- A finding with six newer commitments from the same hotkey no longer counts: the next commit on it is the first, and
+  its finder can start a new period that way.
+- A finding earns for about five days from its commit block. After that it pays nobody while it still counts.
+- A finder that is offline when a validator first asks is not credited there until it answers, and a copy may be paid
+  in the meantime.
+- Two different holes in one target that pay the same attacker kind count as one finding.
+
+Not covered: validators who copy weights or collude on this subnet, an owner who mines its own targets, and a miner
+that serves its spec to some validators and a bad reply to others.
 
 Miners and validators need the SDK (`pip install -e ".[chain]"`) on Linux or WSL2. Results reproduce in
 simulation. Agreement between many validators has not been tested on a live network yet.

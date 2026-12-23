@@ -1,16 +1,18 @@
 """The miner: prepare a spec (nonce, hash, commitment text) and serve it over plain HTTP.
 
 The server only reads prepared files from one folder and answers GET /spec/<hash>; nothing a request
-sends is executed or written."""
+sends is executed or written. A running miner serves a spec only once its commitment is DELAY blocks deep: before
+that, a rival could read it and commit the same attack in the same block."""
 
 from __future__ import annotations
 
 import json
 import secrets
+from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .protocol import HASH_RE, commit_text
+from .protocol import DELAY, HASH_RE, commit_text, history
 from .spec import NONCE_BYTES, Limits, commitment, parse_spec
 
 
@@ -25,14 +27,33 @@ def prepare(folder: str | Path, spec_text: str, hotkey: str, limits: Limits) -> 
     return commit_text(digest)
 
 
-def make_server(folder: str | Path, host: str, port: int) -> ThreadingHTTPServer:
+def on_chain(chain, hotkey: str, known: dict) -> Iterator[str]:
+    """The hashes this hotkey has on chain that are old enough to serve, newest first, so a node that cannot read
+    old blocks still releases the newest. `known` keeps what was read between calls."""
+    now = chain.current_block()
+    at = chain.commitment(hotkey, now)
+    if at is None:
+        return
+
+    def before(block: int):
+        if block not in known:
+            known[block] = chain.commitment(hotkey, block - 1)
+        return known[block]
+    for block, digest in history(at[0], at[1], before):
+        if block + DELAY <= now:
+            yield digest
+
+
+def make_server(folder: str | Path, host: str, port: int, released: set[str] | None = None) -> ThreadingHTTPServer:
+    """Serve the folder's specs; with `released`, only the hashes in it, which the caller may add to at any time."""
     root = Path(folder)
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
             name = self.path.removeprefix("/spec/")
             path = root / f"{name}.json"
-            if not self.path.startswith("/spec/") or not HASH_RE.fullmatch(name) or not path.is_file():
+            if not self.path.startswith("/spec/") or not HASH_RE.fullmatch(name) or not path.is_file() \
+                    or (released is not None and name not in released):
                 self.send_error(404)
                 return
             body = path.read_bytes()

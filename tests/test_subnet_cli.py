@@ -18,6 +18,9 @@ def out(argv):
     return code, buf.getvalue()
 
 
+SS58 = "5" + "F" * 47
+
+
 class SubnetCliTest(unittest.TestCase):
     def test_targets_lists_ids_and_limits(self):
         code, text = out(["subnet", "targets", "--target", f"weak={ROOT / 'weak_subnet'}"])
@@ -30,7 +33,7 @@ class SubnetCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             spec = Path(d) / "a.json"
             spec.write_text(json.dumps({"v": 1, "target": tid, "groups": [{"name": "c", "kind": "output_copier"}]}))
-            code, text = out(["subnet", "prepare", str(spec), "--hotkey", "5Fake", "--specs", str(Path(d) / "s"),
+            code, text = out(["subnet", "prepare", str(spec), "--hotkey", SS58, "--specs", str(Path(d) / "s"),
                               "--target", f"weak={ROOT / 'weak_subnet'}"])
             self.assertEqual(code, 0)
             digest = parse_commit(text.strip())
@@ -40,7 +43,17 @@ class SubnetCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             spec = Path(d) / "a.json"
             spec.write_text('{"v": 1}')
-            code, _ = out(["subnet", "prepare", str(spec), "--hotkey", "5Fake", "--specs", d,
+            code, _ = out(["subnet", "prepare", str(spec), "--hotkey", SS58, "--specs", d,
+                           "--target", f"weak={ROOT / 'weak_subnet'}"])
+            self.assertEqual(code, 2)
+
+    def test_prepare_refuses_a_wallet_name_as_hotkey(self):
+        _, text = out(["subnet", "targets", "--target", f"weak={ROOT / 'weak_subnet'}", "--json"])
+        with tempfile.TemporaryDirectory() as d:
+            spec = Path(d) / "a.json"
+            spec.write_text(json.dumps({"v": 1, "target": json.loads(text)[0]["id"],
+                                        "groups": [{"name": "c", "kind": "output_copier"}]}))
+            code, _ = out(["subnet", "prepare", str(spec), "--hotkey", "default", "--specs", d,
                            "--target", f"weak={ROOT / 'weak_subnet'}"])
             self.assertEqual(code, 2)
 
