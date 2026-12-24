@@ -93,15 +93,22 @@ class BittensorChain:
 
 
 def commit(network: str, netuid: int, wallet: str, hotkey: str, text: str) -> None:
+    bt = _bt()
+    send_commit(bt.Subtensor(network), netuid, bt.Wallet(name=wallet, hotkey=hotkey), text)
+
+
+def send_commit(sub: Any, netuid: int, wallet: Any, text: str) -> None:
     parse_commit(text)
     bt = _bt()
-    sub = bt.Subtensor(network)
     info, _ = bt.intents.commitments.commitment_info(text)
-    sub.submit_call(bt.calls.Commitments.set_commitment(netuid, info), bt.Wallet(name=wallet, hotkey=hotkey),
+    sub.submit_call(bt.calls.Commitments.set_commitment(netuid, info), wallet,
                     signer="hotkey").raise_for_failure()
 
 
 def announce(network: str, netuid: int, wallet: str, hotkey: str, ip: str, port: int) -> None:
     bt = _bt()
-    sub = bt.Subtensor(network)
-    sub.execute(bt.intents.serving.ServeAxon(netuid=netuid, ip=ip, port=port), bt.Wallet(name=wallet, hotkey=hotkey)).raise_for_failure()
+    send_address(bt.Subtensor(network), netuid, bt.Wallet(name=wallet, hotkey=hotkey), ip, port)
+
+
+def send_address(sub: Any, netuid: int, wallet: Any, ip: str, port: int) -> None:
+    sub.execute(_bt().intents.serving.ServeAxon(netuid=netuid, ip=ip, port=port), wallet).raise_for_failure()

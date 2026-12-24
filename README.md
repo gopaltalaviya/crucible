@@ -529,6 +529,28 @@ know its spec.
 Validators can share evidence files: `crucible subnet validator --peer other.evidence.json` takes specs from them when a miner
 is silent here or has left. Each spec is checked against the hash on chain and judged again, so a peer is not trusted.
 
+### On a local chain, with a validator that lies
+
+`tests/test_subnet_live.py` runs the whole subnet on a local development chain: miners commit and serve their specs, and validators
+read them, judge them and set weights, all through the chain. The finder and the copier commit the same attack, the finder
+first. Two validators with 40% of the stake each are honest; a third with 20% puts all its weight on the copier.
+
+| Recorded on 23 December 2026 | Classic Yuma | Yuma 3 |
+|---|---|---|
+| Finder's share of miner pay | 48.3% | 48.3% |
+| Sybil ring's share (another finding) | 51.7% | 51.7% |
+| Copier's share | 0% | 0% |
+| Lying validator's dividends | 0 | 0 |
+
+The rules agree here because only the two honest validators, with equal stake, hold bonds in anyone who is paid. `check` passes both honest
+validators and reports the third, whether it publishes its false weights or the honest ones. A liar with more than half of the stake
+would decide the consensus; `check` can then show the lie, but not stop it.
+
+```sh
+# with the local chain from above running, on Linux or WSL
+CRUCIBLE_CHAIN=ws://127.0.0.1:9944 CRUCIBLE_MINER_IP=<an address of this machine> python -m unittest tests.test_subnet_live
+```
+
 ### The mechanism, attacked
 
 ```sh
