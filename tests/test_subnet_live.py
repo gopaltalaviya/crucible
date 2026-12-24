@@ -103,8 +103,6 @@ class LiveSubnetTest(unittest.TestCase):
         liar = nodes[2]
         liar.step()
         liar.chain.set_weights({copier: 1.0})
-        lie = json.loads(liar.evidence.read_text(encoding="utf-8"))
-        lie["weights"] = {str(copier): 1.0}
 
         def rows(evidence, uid):
             return [(r.level, r.text) for r in check(reader, {self.target.id: self.target}, evidence, cap=CAP, burn_uid=burn,
@@ -142,6 +140,11 @@ class LiveSubnetTest(unittest.TestCase):
         per_stake = [after.dividends[u] / after.stake[u] for u in validators]
         self.assertLess(per_stake[2], 0.5 * min(per_stake[:2]))
 
+        for v in nodes:       # one more round, as a running validator would: a node drops old blocks after a while, a fast one in a minute
+            v.step()
+        liar.chain.set_weights({copier: 1.0})
+        lie = json.loads(liar.evidence.read_text(encoding="utf-8"))
+        lie["weights"] = {str(copier): 1.0}
         for v, uid in zip(nodes[:2], validators, strict=False):
             found = rows(json.loads(v.evidence.read_text(encoding="utf-8")), uid)
             self.assertEqual({level for level, _ in found}, {"ok"}, found)

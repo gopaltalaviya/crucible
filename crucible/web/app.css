@@ -227,7 +227,7 @@ tbody th{font-weight:600}
 @media (max-width:900px){.charts{grid-template-columns:1fr}}
 
 /* logo */
-.mark-spark{fill:var(--bad)}
+.mark-half{fill:var(--fg)}
 footer a{color:var(--accent)}
 
 /* red-team subnet: judge an attack spec */

@@ -4,7 +4,10 @@
 
 Judging this project? [docs/JUDGING.md](docs/JUDGING.md) lists each claim, how to check it, and its limit.
 
-Crucible is an adversarial test bench for Bittensor subnet incentive mechanisms. You plug in your
+Crucible is a red-team subnet for Bittensor: miners are paid to find attacks on incentive mechanisms, and validators
+pay only the attacks that reproduce ([how it works](#the-red-team-subnet)).
+
+The engine under it is a test bench that any subnet team can run on its own rule. You plug in your
 validator scoring function, add a population of honest and cheating miners and validators, and Crucible
 runs it through a reference model of Yuma Consensus epoch by epoch. Then it tells you who got paid, and
 whether any attacker earned more than its work deserves.
@@ -234,6 +237,49 @@ On its own, a weight copier is contained under classic Yuma and keeps 92% of hon
 `--json`, `--html` and `--fail-on-profit` work as they do for `run`; `--max-scoring-ms` and
 `--allow-nondeterministic` set the scoring checks below. Each attack runs alone, so interactions
 between attackers are not covered; write a scenario for those.
+
+## Price to break
+
+`crucible price` answers one question about a scoring function: how much validator stake has to collude before attacking
+miners are paid? It backs the copier, near copier, sybil ring and junk miners with a colluding validator and looks for the smallest share that pays on
+every seed. With only honest validators around it, Yuma's clipping makes that a majority for a good rule. Real
+subnets also have validators that copy weights instead of judging, and `--copying` adds them:
+
+```
+$ python -m crucible price examples/guarded_subnet/scoring.py:score --copying 10
+copycat                              40%             40%
+junk-miners                          40%             40%
+Price to break: 40% of validator stake (copycat, classic).
+```
+
+A rule can also be weaker than the consensus around it. The example that pays by place gives junk miners their share with 18%
+of the stake behind them, and no copied weights at all:
+
+```
+$ python -m crucible price examples/ranked_subnet/scoring.py:score --dim 36
+copycat                             free            free
+junk-miners                          18%             18%
+```
+
+`free` means paid with no help. `--min 30` exits 1 when the price is below 30%, for CI. The search looks at every fifth percent up to 45% and
+at 49%, then narrows down, so a share that pays only between two of those can be missed.
+
+## Did the fix work?
+
+`crucible fix-check OLD NEW` replays every built-in attack on both versions of a scoring function. It says which holes closed, which
+are still open and which the change opened. It also checks that better honest miners still earn more, because a rule that pays everybody the
+same closes nothing worth closing:
+
+```
+$ python -m crucible fix-check examples/weak_subnet/scoring.py:score examples/hardened_subnet/scoring.py:score
+copycat                           closed          closed
+paraphraser                   still open      still open
+sybil-ring                        closed          closed
+4 closed, 4 still open, 0 newly opened (each attack counted once per bond rule).
+```
+
+`--spec attack.json` adds an attack that a miner found on the subnet (repeatable). The exit code is 1 while anything is open or the honest
+order got worse. A hole counts as closed only when the attack fails on all seeds. Both commands cover the attacks they run, not every attack.
 
 ## Pay by place
 
@@ -526,7 +572,8 @@ crucible subnet check crucible-validator.evidence.json --netuid <n>    # add --v
 The commitments, their order and the seeds are read from the chain, every spec is replayed, and the weights are worked
 out again with your cap and burn uid, not the validator's. The exit code is 1 when something is wrong: moved weight,
 invented or changed findings, a swapped spec, other rules, or evidence older than four hours. It is 3 when something is
-unproven. On a subnet that hides weights for a while (commit-reveal), the chain may still show an older round. The evidence lists the weights
+unproven, and 2 when the chain could not be read: an ordinary node keeps only recent blocks (256 by default), so use the validator's newest evidence
+or an archive node. On a subnet that hides weights for a while (commit-reveal), the chain may still show an older round. The evidence lists the weights
 the validator set before. Weights on chain that are not in that list are wrong. Those that are in it stay unproven until the newest ones show, and
 `check` says when the rules would have given something else for that block. The list is the validator's own word, so one that is unproven
 at every check deserves a question.
@@ -558,7 +605,10 @@ publishes its false weights or the honest ones. A liar with more than half of th
 lie, but not stop it.
 
 ```sh
-# with the local chain from above running, on Linux or WSL
+# a local chain that keeps old blocks, because validators read them
+docker run -d --rm -p 127.0.0.1:9944:9944 -p 127.0.0.1:9945:9945 --entrypoint sh ghcr.io/raofoundation/subtensor-localnet:devnet \
+  -c "sed -i 's/ --validator$/ --validator --state-pruning archive/' /scripts/localnet.sh && exec /scripts/localnet.sh True"
+# on Linux or WSL
 CRUCIBLE_CHAIN=ws://127.0.0.1:9944 CRUCIBLE_MINER_IP=<an address of this machine> python -m unittest tests.test_subnet_live
 ```
 

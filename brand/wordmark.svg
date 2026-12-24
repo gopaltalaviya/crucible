@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 64" role="img" aria-label="Crucible">
-  <path d="M46 14A22 22 0 1 0 46 50" fill="none" stroke="#fb923c" stroke-width="7" stroke-linecap="round"/>
-  <circle cx="50" cy="32" r="5.5" fill="#f87171"/>
-  <text x="72" y="45" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="38" font-weight="650" letter-spacing="-0.5" fill="#e8eaed">Crucible</text>
+  <path d="M34.22 3.09A29 29 0 0 0 23.49 59.72L31.60 38.86 22.36 33.58Z" fill="#f2efe9"/>
+  <path d="M29.78 60.91A29 29 0 0 0 40.51 4.28L32.40 25.14 41.64 30.42Z" fill="#ff963c"/>
+  <text x="76" y="45" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="38" font-weight="650" letter-spacing="-0.5" fill="#f2efe9">Crucible</text>
 </svg>

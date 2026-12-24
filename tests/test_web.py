@@ -6,6 +6,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from crucible.page import MARK
+
 
 
 def _lum(c):
@@ -118,10 +120,13 @@ class PageTest(unittest.TestCase):
             self.assertRegex(HTML, rf'id="{ident}"[^>]*aria-live="polite"', ident)
 
     def test_logo_is_the_brand_mark(self):
-        brand = WEB.parent.parent / "brand" / "mark.svg"
-        self.assertEqual((WEB / "favicon.svg").read_text(encoding="utf-8"), brand.read_text(encoding="utf-8"))
+        brand = WEB.parent.parent / "brand"
+        self.assertEqual((WEB / "favicon.svg").read_text(encoding="utf-8"), (brand / "logo.svg").read_text(encoding="utf-8"))
         header = re.search(r'<header class="top">(.*?)</header>', HTML, re.S).group(1)
-        self.assertIn('d="M46 14A22 22 0 1 0 46 50"', header)
+        halves = re.findall(r' d="([^"]+)"', (brand / "mark.svg").read_text(encoding="utf-8"))
+        self.assertEqual(len(halves), 2)
+        for name, text in (("header", header), ("report", MARK), ("wordmark", (brand / "wordmark.svg").read_text(encoding="utf-8"))):
+            self.assertEqual(re.findall(r' d="([^"]+)"', text), halves, name)
         self.assertRegex(header, r"</svg>\s*Crucible\s*</a>")
 
     def test_footer_links_the_source_and_licence(self):

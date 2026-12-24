@@ -40,7 +40,7 @@ class RankedTargetTest(unittest.TestCase):
 
     def test_ranked_is_a_default_target(self):
         from crucible.subnet.cli import DEFAULT_TARGETS
-        self.assertIn("ranked=examples/ranked_subnet", DEFAULT_TARGETS)
+        self.assertIn(f"ranked={ROOT / 'ranked_subnet'}", DEFAULT_TARGETS)
 
     def test_the_colluder_example_pays_junk_on_every_seed_set(self):
         t = load_target(ROOT / "ranked_subnet", "ranked")

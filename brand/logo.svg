@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Crucible">
   <rect width="64" height="64" rx="14" fill="#0f1115"/>
-  <path d="M42.6 18.2A18 18 0 1 0 42.6 45.8" fill="none" stroke="#fb923c" stroke-width="6" stroke-linecap="round"/>
-  <circle cx="47" cy="32" r="4.6" fill="#f87171"/>
+  <path d="M33.51 10.55A21.5 21.5 0 0 0 25.73 52.56L31.70 37.20 24.70 33.20Z" fill="#f2efe9"/>
+  <path d="M30.49 53.45A21.5 21.5 0 0 0 38.27 11.44L32.30 26.80 39.30 30.80Z" fill="#ff963c"/>
 </svg>

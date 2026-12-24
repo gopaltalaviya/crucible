@@ -1,4 +1,4 @@
-"""Command line: crucible run | sweep | audit | tipping | chain | serve."""
+"""Command line: crucible run | sweep | audit | price | fix-check | tipping | chain | serve."""
 
 from __future__ import annotations
 
@@ -97,6 +97,27 @@ def cmd_audit(args) -> int:
     return 1 if args.fail_on_profit and result.profiting else 0
 
 
+def cmd_price(args) -> int:
+    from .breaking import format_price, price, price_json
+    result = price(args.scoring, seeds=range(7, 7 + args.seeds), epochs=args.epochs, dim=args.dim, max_scoring_ms=args.max_scoring_ms,
+                   copying=args.copying)
+    print(format_price(result))
+    if args.json:
+        Path(args.json).write_text(json.dumps(price_json(result), indent=2), encoding="utf-8")
+    low = result.lowest
+    return 1 if args.min is not None and low is not None and low.percent < args.min else 0
+
+
+def cmd_fix_check(args) -> int:
+    from .breaking import check_fix, fix_json, format_fix
+    result = check_fix(args.before, args.after, specs=args.spec or (), seeds=range(7, 7 + args.seeds), epochs=args.epochs,
+                       dim=args.dim, max_scoring_ms=args.max_scoring_ms)
+    print(format_fix(result))
+    if args.json:
+        Path(args.json).write_text(json.dumps(fix_json(result), indent=2), encoding="utf-8")
+    return 0 if result.clean else 1
+
+
 def cmd_chain(args) -> int:
     from .chain import ChainError, SubtensorBackend, chain_json, format_chain, run_on_chain
     scenario = _apply(load_scenario(args.scenario), args.set)
@@ -179,6 +200,23 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--html", metavar="FILE", help="also write a self-contained HTML report")
     a.add_argument("--fail-on-profit", action="store_true", help="exit 1 if any attack profits (for CI)")
     a.set_defaults(func=cmd_audit)
+    b = sub.add_parser("price", help="the smallest share of validator stake that gets each attack paid")
+    b.add_argument("scoring", help="FILE.py:function, the subnet's scoring function")
+    b.add_argument("--copying", type=int, default=0, metavar="PERCENT",
+                   help="share of the stake that only copies weights, 0 to 40 (default 0)")
+    b.add_argument("--min", type=int, metavar="PERCENT", help="exit 1 if the price to break is below this (for CI)")
+    b.set_defaults(func=cmd_price)
+    f = sub.add_parser("fix-check", help="replay every known attack on the old and the new scoring function; exit 1 while one is open")
+    f.add_argument("before", help="FILE.py:function, the old version")
+    f.add_argument("after", help="FILE.py:function, the new version")
+    f.add_argument("--spec", action="append", metavar="FILE", help="also replay a miner's attack spec (repeatable)")
+    f.set_defaults(func=cmd_fix_check)
+    for q in (b, f):
+        q.add_argument("--seeds", type=int, default=3, help="how many seeds to run (default 3)")
+        q.add_argument("--epochs", type=int, default=40, help="epochs per run (default 40)")
+        q.add_argument("--dim", type=int, default=16, help="size of each task's answer (default 16)")
+        q.add_argument("--max-scoring-ms", type=int, default=2000, help="time budget per scoring call (default 2000)")
+        q.add_argument("--json", metavar="FILE", help="also write the result as JSON")
     c = sub.add_parser("chain", help="replay a scenario on a local subtensor chain and compare it with the model")
     c.add_argument("scenario")
     c.add_argument("--endpoint", default="ws://127.0.0.1:9944", help="a local development chain only")

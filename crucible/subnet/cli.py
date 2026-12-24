@@ -15,8 +15,8 @@ from .score import CAP
 from .spec import SpecError, parse_spec
 from .targets import load_target
 
-DEFAULT_TARGETS = ("weak=examples/weak_subnet", "hardened=examples/hardened_subnet", "guarded=examples/guarded_subnet",
-                   "ranked=examples/ranked_subnet")
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"      # beside the package, from whatever folder the command runs
+DEFAULT_TARGETS = tuple(f"{name}={EXAMPLES / f'{name}_subnet'}" for name in ("weak", "hardened", "guarded", "ranked"))
 
 
 SS58_RE = re.compile(r"[1-9A-HJ-NP-Za-km-z]{47,48}")
@@ -103,10 +103,17 @@ def cmd_check(args) -> int:
     except (OSError, ValueError) as e:
         print(f"crucible: cannot read {args.evidence}: {e}", file=sys.stderr)
         return 2
-    chain = BittensorChain(args.network, args.netuid)
-    row = chain.weights_of(args.validator) if args.validator is not None else None
-    return report(check(chain, _targets(args.target), evidence, cap=args.cap, burn_uid=args.burn_uid, on_chain=row,
-                        lag=chain.weights_lag() if row is not None else 0, allow_private=args.allow_private))
+    targets = _targets(args.target)
+    try:
+        chain = BittensorChain(args.network, args.netuid)
+        row = chain.weights_of(args.validator) if args.validator is not None else None
+        rows = check(chain, targets, evidence, cap=args.cap, burn_uid=args.burn_uid, on_chain=row,
+                     lag=chain.weights_lag() if row is not None else 0, allow_private=args.allow_private)
+    except Exception as e:   # the node, not the validator: no verdict
+        print(f"crucible: cannot check, the chain did not answer: {e}\nA node drops old blocks. Use the validator's newest "
+              "evidence file, or an archive node with --network.", file=sys.stderr)
+        return 2
+    return report(rows)
 
 
 def cmd_selfaudit(args) -> int:
@@ -157,7 +164,8 @@ def run_rounds(v, interval: float, limit: int = 0) -> int:
         wait = interval
         try:
             w = v.step()
-            print(f"weights {w}" if w else "catching up on older commitments, no weights set yet", flush=True)
+            late = "" if getattr(v, "sent", True) else "  (not sent: the chain takes new weights later)"
+            print(f"weights {w}{late}" if w else "catching up on older commitments, no weights set yet", flush=True)
             code = 0
             if not w:
                 wait = min(1, interval)

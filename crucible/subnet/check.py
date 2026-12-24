@@ -53,7 +53,7 @@ def _shape(e) -> str | None:
             and isinstance(e.get("burn_uid"), int) and isinstance(e.get("cap"), (int, float))):
         return "the evidence is incomplete"
     try:
-        if not all(math.isfinite(float(w)) for u, w in e["weights"].items() if int(u) >= 0):
+        if not all(math.isfinite(float(w)) for _, w in [(int(u), w) for u, w in e["weights"].items()]):
             return "a weight is not a number"
     except (TypeError, ValueError):
         return "the weights are not numbers per uid"
@@ -118,8 +118,7 @@ def check(chain, targets: dict[str, Target], evidence, *, cap: float, burn_uid: 
     if not 0 <= age <= max_age:
         rows.append(Row("problem", f"the evidence is {age} blocks old, more than {max_age}" if age > 0 else
                         "the evidence is from a block that does not exist yet"))
-        if age < 0:
-            return rows
+        return rows     # nothing to read on chain: the node may have dropped the block
     listed = _listed(evidence)
     if listed is None:
         rows.append(Row("problem", "the list of weights this validator set is missing, broken, or does not end with the published ones"))

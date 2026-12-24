@@ -61,5 +61,39 @@ class ReadTest(unittest.TestCase):
             chain({0: "0xalice"}, {}, shown, known=("alice",)).commitments(10)
 
 
+class Refused(Exception):
+    def __init__(self, name):
+        super().__init__(name)
+        self.name, self.code = (None if " " in name else name), "rate_limited"
+
+
+class SetWeightsTest(unittest.TestCase):
+    def chain(self, code):
+        def execute(intent, wallet):
+            if code == "raised":
+                raise Refused("SettingWeightsTooFast")
+            return NS(raise_for_failure=lambda: self.fail_with(code))
+        c = BittensorChain.__new__(BittensorChain)
+        c.netuid, c.wallet, c.bt, c.sub = 7, None, NS(SetWeights=lambda **k: k), NS(execute=execute)
+        return c
+
+    def fail_with(self, code):
+        if code:
+            raise Refused(code)
+
+    def test_too_soon_is_an_answer_not_an_error(self):
+        self.assertTrue(self.chain(None).set_weights({1: 1.0}))
+        before_sending = "Weights on netuid 7 were last set 42 blocks ago; the rate limit is 100 blocks. Retry in ~58 blocks (~696s)."
+        for name in ("SettingWeightsTooFast", "CommittingWeightsTooFast", "RateLimitExceeded", before_sending):
+            self.assertIs(self.chain(name).set_weights({1: 1.0}), False)
+        self.assertIs(self.chain("raised").set_weights({1: 1.0}), False)
+
+    def test_other_limits_with_the_same_code_are_errors(self):
+        """A node that throttles its callers would otherwise look like a quiet wait, for ever."""
+        for name in ("PriorityTooLow", "TxRateLimitExceeded", "too many requests: rate limit"):
+            with self.subTest(name), self.assertRaises(Refused):
+                self.chain(name).set_weights({1: 1.0})
+
+
 if __name__ == "__main__":
     unittest.main()

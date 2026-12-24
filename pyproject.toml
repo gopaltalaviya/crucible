@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "crucible-subnet"
 version = "0.1.2"
-description = "Adversarial test bench for Bittensor subnet incentive mechanisms."
+description = "Red-team subnet and test bench for Bittensor incentive mechanisms."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

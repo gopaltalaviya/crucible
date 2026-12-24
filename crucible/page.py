@@ -22,6 +22,7 @@ header,main{max-width:960px;margin:0 auto;padding:var(--gap)}
 header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 header h1{font-size:20px;margin:0;flex:1}
 .mark{width:36px;height:36px;color:var(--accent)}
+.mark-half{fill:var(--fg)}
 button{font:inherit;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
 padding:6px 12px;cursor:pointer}
 .hero{background:var(--surface);border-radius:var(--r);padding:20px;margin-bottom:var(--gap)}
@@ -69,11 +70,10 @@ label();b.addEventListener('click',function(){var n=cur()==='dark'?'light':'dark
 try{localStorage.setItem('crucible-theme',n)}catch(e){}label()})})();
 """
 
-# Original mark: a crucible vessel with a single flame rising out of it.
-MARK = ('<svg class="mark" viewBox="0 0 36 36" role="img" aria-label="Crucible mark">'
-        '<path d="M18 3c3 4 5 6.5 5 9.5a5 5 0 0 1-10 0C13 9.5 15 7 18 3z" fill="currentColor"/>'
-        '<path d="M6 15h24l-3 15a3 3 0 0 1-3 2.5H12A3 3 0 0 1 9 30z" fill="none" stroke="currentColor" stroke-width="2.5"'
-        ' stroke-linejoin="round"/></svg>')
+# Original mark: a solid circle split by a crack. The same shapes as brand/mark.svg.
+MARK = ('<svg class="mark" viewBox="0 0 64 64" role="img" aria-label="Crucible mark">'
+        '<path class="mark-half" d="M34.22 3.09A29 29 0 0 0 23.49 59.72L31.60 38.86 22.36 33.58Z"/>'
+        '<path d="M29.78 60.91A29 29 0 0 0 40.51 4.28L32.40 25.14 41.64 30.42Z" fill="currentColor"/></svg>')
 
 
 def _sha(text: str) -> str:

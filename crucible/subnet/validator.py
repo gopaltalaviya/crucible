@@ -136,6 +136,7 @@ class Validator:
         self.seen: dict[str, int] = {}       # hotkey -> block at which the chain last showed a commitment of it
         self.since: int | None = None        # the block of this validator's first round
         self.specs: dict[str, dict] = {}     # settled claim -> the spec and nonce its miner handed over
+        self.sent = False                    # whether the chain took the last round's weights
         self.rounds: list[list] = []         # [block, weights] each time the weights changed, oldest first
         self.evidence = self.state.with_suffix(".evidence.json")   # what `crucible subnet check` reads
         if self.state.is_file():
@@ -239,7 +240,8 @@ class Validator:
         return None if was is None else (was[0], was[1])
 
     def step(self) -> dict[int, float]:
-        """One round. Returns the weights it set, or nothing while a new validator is still catching up."""
+        """One round. Returns the weights that follow, or nothing while a new validator is still catching up. `sent` says
+        whether the chain took them."""
         now = self.chain.current_block()
         if self.since is None:
             self.since = now
@@ -284,7 +286,9 @@ class Validator:
         self._save()
         if waiting[0] < self.since:
             return {}
-        self.chain.set_weights(w)
+        self.sent = self.chain.set_weights(w) is not False
+        if not self.sent:
+            return w        # too soon for the chain: the published evidence stays with the weights it holds
         row = {str(u): x for u, x in w.items()}
         if not self.rounds or self.rounds[-1][1] != row:
             # Two rounds can fall on one block, after a restart: the later weights replace the earlier ones there too.

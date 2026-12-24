@@ -10,6 +10,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..scenario import ScenarioError
 from .spec import Limits, canonical
 
 EPOCHS = 40   # fixed per target version, so every validator replays the same run length
@@ -36,7 +37,10 @@ class Target:
 
 def load_target(folder: str | Path, name: str) -> Target:
     path = Path(folder) / "scenario.toml"
-    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ScenarioError(f"cannot read target {name} from {folder}: {e}") from None
     honest = [g for g in raw.get("group", []) if g.get("kind") == "honest"]
     run = {k: v for k, v in raw.get("run", {}).items() if k != "seed"}
     run["epochs"] = EPOCHS

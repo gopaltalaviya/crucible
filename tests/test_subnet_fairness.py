@@ -323,6 +323,22 @@ class CheckTrustsNobodyTest(NodeCase):
         v.step()
         self.assertEqual([at for at, _ in self.validator().rounds][-1], self.chain.block)
 
+    def test_weights_that_come_too_soon_change_nothing_that_is_published(self):
+        """Subnets let a validator set weights only every so many blocks. The evidence stays with what the chain holds."""
+        v, take = self.validator(), self.chain.set_weights
+        v.step()
+        published, before = v.evidence.read_bytes(), list(v.rounds)
+        self.miner(3, "carol", [{"name": "r", "kind": "sybil", "count": 3}], block=30)
+        self.chain.block += 1
+        self.chain.set_weights = lambda w: False
+        self.assertIn(3, v.step())                      # judged all the same
+        self.assertFalse(v.sent)
+        self.assertEqual((v.evidence.read_bytes(), v.rounds), (published, before))
+        self.chain.set_weights = take
+        v.step()
+        self.assertTrue(v.sent)
+        self.assertEqual(len(v.rounds), 2)
+
     def test_a_listed_round_that_the_rules_do_not_give_is_named(self):
         e = {**self.evidence, "rounds": [[90, {"2": 1.0}], *self.evidence["rounds"]]}
         rows = check(self.chain, {self.t.id: self.t}, e, cap=5.0, burn_uid=0, allow_private=True, on_chain={2: 1.0}, lag=50)

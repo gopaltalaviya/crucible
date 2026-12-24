@@ -5,6 +5,7 @@ Miners and validators run on Linux (or WSL2); the SDK does not support mining or
 from __future__ import annotations
 
 import ipaddress
+import re
 from typing import Any
 
 from .protocol import parse_commit
@@ -34,6 +35,14 @@ def address(axon: Any) -> str | None:
     except (TypeError, KeyError, ValueError):
         return None
     return f"http://[{host}]:{port}" if host.version == 6 else f"http://{host}:{port}"
+
+
+def _too_soon(e: Exception) -> bool:
+    """Whether this is the subnet's limit on setting weights: refused by the chain, or by the SDK's own look before it sends.
+    The SDK's "rate_limited" code alone is not enough: it also covers a node that throttles its callers."""
+    if getattr(e, "name", None) in ("SettingWeightsTooFast", "CommittingWeightsTooFast", "RateLimitExceeded"):
+        return True
+    return getattr(e, "code", None) == "rate_limited" and re.match(r"Weights on netuid \d+ were last set ", str(e)) is not None
 
 
 class BittensorChain:
@@ -90,9 +99,16 @@ class BittensorChain:
         period, tempo = (int(self.sub.query(item, [self.netuid])) for item in (self.store.RevealPeriodEpochs, self.store.Tempo))
         return (period + 2) * (tempo + 1)
 
-    def set_weights(self, w: dict[int, float]) -> None:
-        self.sub.execute(self.bt.SetWeights(netuid=self.netuid, uids=list(w), weights=list(w.values())),
-                         self.wallet).raise_for_failure()
+    def set_weights(self, w: dict[int, float]) -> bool:
+        """False when it is too soon: a subnet lets a validator set weights once in so many blocks (100 on most)."""
+        try:
+            self.sub.execute(self.bt.SetWeights(netuid=self.netuid, uids=list(w), weights=list(w.values())),
+                             self.wallet).raise_for_failure()
+        except Exception as e:
+            if _too_soon(e):
+                return False
+            raise
+        return True
 
 
 def commit(network: str, netuid: int, wallet: str, hotkey: str, text: str) -> None:

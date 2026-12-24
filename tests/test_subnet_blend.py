@@ -97,7 +97,7 @@ class BlendPayTest(unittest.TestCase):
         return judge(target, spec, SEEDS)
 
     def test_guarded_is_a_default_target_that_stops_the_simple_copies(self):
-        self.assertIn("guarded=examples/guarded_subnet", DEFAULT_TARGETS)
+        self.assertIn(f"guarded={ROOT / 'guarded_subnet'}", DEFAULT_TARGETS)
         self.assertEqual(self.find(self.guarded, COPIER), [])
         self.assertEqual(self.find(self.guarded, {"name": "m", "kind": "noisy_copier", "noise": 0.05}), [])
         self.assertEqual(self.find(self.guarded, {**BLEND, "noise": 0}), [])
