@@ -44,7 +44,7 @@ class EndToEndTest(unittest.TestCase):
         cls.pages = {}
         for width in (1280, 390):
             r = subprocess.run([cls.node, str(DRIVER), cls.url, cls.chrome, str(width)],
-                               capture_output=True, text=True, timeout=180, check=False)
+                               capture_output=True, encoding="utf-8", timeout=300, check=False)
             if r.returncode != 0:
                 cls.httpd.shutdown()
                 raise AssertionError(f"browser driver failed at {width}px: {r.stderr[-2000:]}")
@@ -65,7 +65,7 @@ class EndToEndTest(unittest.TestCase):
         hard = next(e for e in data["examples"] if e["id"] == "hardened_subnet")["report"]
         expected = {"stat-weak": f"{len(weak['profiting'])} of {len(attacks(weak))}",
                     "stat-hard": f"{len(hard['profiting'])} of {len(attacks(hard))}",
-                    "stat-epochs": str(weak["epochs"]), "stat-attacks": str(len(data["attacks"]))}
+                    "stat-seeds": str(data["seeds"]), "stat-attacks": str(len(data["attacks"]))}
         for width, page in self.pages.items():
             self.assertEqual(page["statsError"], "", width)
             self.assertEqual(page["stats"], expected, width)
@@ -99,6 +99,64 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(requests["p-fixed"]["set"].get("run.scoring"), "scoring.py:score_near")
         self.assertEqual(requests["p-collude"]["set"].get("colluder.stake"), 5000)
         self.assertEqual(requests["p-late3"]["set"].get("yuma.version"), 3)
+
+    def test_the_judge_shows_the_servers_replay_and_pay(self):
+        copier = [{"name": "copy", "kind": "output_copier"}]
+        for width, page in self.pages.items():
+            for preset, target in (("j-weak", "weak_subnet"), ("j-hard", "hardened_subnet")):
+                with self.subTest(width=width, preset=preset):
+                    real, shown = server.judge_payload({"target": target, "groups": copier}), page["judge"][preset]
+                    self.assertEqual(shown["error"], "")
+                    self.assertEqual(shown["cells"], "".join("✓" if s["profits"] else "✕" for s in real["replay"]))
+                    self.assertEqual(shown["pay"], [f"{real['pay'][k] * 100:.1f}%" for k in ("first", "copy", "burned")])
+                    self.assertEqual(shown["headline"].startswith("Contained"), not real["findings"])
+
+    def test_the_owner_tools_show_the_servers_answers(self):
+        cost = server.price_payload({"rule": "guarded", "copying": 10})
+        fix = server.fix_payload({"before": "weak", "after": "hardened"})
+        still = sum(r["state"] in ("still open", "OPENED") for r in fix["rows"])
+        for width, page in self.pages.items():
+            tools = page["tools"]
+            self.assertEqual(tools["price"], {"shown": f"{cost['percent']}%", "error": "", "rows": 4}, width)
+            self.assertEqual(tools["fix"], {"shown": f"{still} of {len(fix['rows'])} checks are still open.", "error": "", "rows": 9}, width)
+            self.assertEqual(tools["same"], {"error": "Choose two different rules.", "invalid": "true"}, width)
+
+    def test_the_story_shows_one_picture_at_a_time(self):
+        for width, page in self.pages.items():
+            self.assertEqual(page["story"], [True] * 5, width)
+            self.assertEqual(page["playing"], {"button": "Pause", "first": True}, width)
+
+    def test_the_money_chart_is_the_example_runs(self):
+        expected = []
+        for name in ("weak_subnet", "hardened_subnet"):
+            rows = [v for v in server.run_example(name, {})["report"]["verdicts"] if v["role"] == "miner"]
+            honest = round(100 * sum(v["total"] for v in rows if v["profits"] is None) / sum(v["total"] for v in rows))
+            expected.append([str(honest), str(100 - honest)])
+        for width, page in self.pages.items():
+            self.assertEqual(page["money"], expected, width)
+
+    def test_each_role_opens_its_own_steps(self):
+        for width, page in self.pages.items():
+            self.assertEqual(page["roles"], ["panel-owner", "panel-miner", "panel-validator"], width)
+
+    def test_every_attack_card_runs(self):
+        for width, page in self.pages.items():
+            self.assertEqual(len(page["tries"]), 10)
+            for key, got in page["tries"].items():
+                with self.subTest(width=width, card=key):
+                    self.assertEqual(got["error"], "")
+                    self.assertTrue(got["said"])
+        # the pay race ends on each group's share of all miner pay
+        run = server.run_example("weak_subnet", {"colluder.stake": 5000})["report"]["verdicts"]
+        miners = [v["total"] for v in run if v["role"] == "miner"]
+        got = self.pages[1280]["tries"]["collude"]
+        self.assertEqual((got["race"], got["epoch"]), ([f"{100 * m / sum(miners):.1f}%" for m in miners], "60"))
+
+    def test_reduced_motion_shows_the_final_state(self):
+        for width, page in self.pages.items():
+            self.assertFalse(page["scene"]["live"], width)
+            self.assertIn("The first finder is paid", page["scene"]["caption"])
+            self.assertEqual(page["unseen"], 0, width)
 
     def test_no_horizontal_overflow_at_phone_and_desktop_width(self):
         for width, page in self.pages.items():

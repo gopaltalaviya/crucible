@@ -30,7 +30,9 @@ class JudgeApiTest(unittest.TestCase):   # borrows the server fixture, not Serve
 
     def test_same_request_same_answer(self):
         p = {"target": "weak_subnet", "groups": [{"name": "s", "kind": "sybil", "count": 3}]}
-        self.assertEqual(self.judge(p), self.judge(p))
+        first = self.judge(p)
+        self.assertEqual(first[0], 200)
+        self.assertEqual(self.judge(p), first)
 
     def test_bad_specs_are_400(self):
         for p in [{"target": "nope", "groups": [{"name": "c", "kind": "junk"}]},

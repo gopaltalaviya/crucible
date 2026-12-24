@@ -1,5 +1,6 @@
 """The web app's page, style and script: self-contained, accessible, honest, with no unsafe DOM sinks."""
 
+import html
 import re
 import shutil
 import subprocess
@@ -7,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from crucible.page import MARK
-
+from crucible.subnet import selfaudit
 
 
 def _lum(c):
@@ -41,6 +42,12 @@ class PageTest(unittest.TestCase):
         for name, text in (("html", HTML.replace(f'href="{REPO}"', "")), ("css", CSS), ("js", JS)):
             with self.subTest(name):
                 self.assertNotRegex(text, r"(?i)https?://|//[a-z0-9-]+\.[a-z]{2,}|@import|url\(")
+
+    def test_the_page_lists_every_self_audit_attack(self):
+        shown = re.findall(r"<li>(.*?)</li>", HTML.split('<ul class="held">')[1].split("</ul>")[0])
+        names = [name for name, _, _ in selfaudit.ATTACKS]
+        self.assertEqual(shown, [html.escape(n, quote=False) for n in names])
+        self.assertIn(f"<b>{len(names)} of {len(names)}</b> held", HTML)
 
     def test_html_loads_only_its_own_two_assets(self):
         self.assertEqual(re.findall(r'<link[^>]*href="([^"]+)"', HTML), ["favicon.svg", "app.css"])
@@ -204,6 +211,40 @@ class PageTest(unittest.TestCase):
         for example in server.EXAMPLES:
             self.assertIn(f'<option value="{example}"', HTML)
             self.assertIn(f"'{example}'", JS)
+
+    # --- owner tools and the judge's working ------------------------------------------------
+    def test_owner_tools_offer_exactly_what_the_server_runs(self):
+        from crucible import server
+        options = {i: re.findall(r'<option value="(\w+)"', re.search(rf'<select id="{i}">(.*?)</select>', HTML, re.S).group(1))
+                   for i in ("price-rule", "price-copying", "fix-before", "fix-after")}
+        for ident in ("price-rule", "fix-before", "fix-after"):
+            self.assertEqual(options[ident], list(server.RULES))
+        self.assertEqual([int(v) for v in options["price-copying"]], list(server.COPYING))
+        self.assertIn("this page never runs a visitor's code", re.sub(r"\s+", " ", HTML))
+
+    def test_owner_tools_never_say_a_rule_is_safe(self):
+        self.assertNotRegex(HTML + JS, r"(?i)\b(is|are) (safe|secure)\b")
+        self.assertIn("not every attack", JS)
+
+    def test_counting_numbers_are_read_out_once(self):
+        """A live region would announce every step of a number that counts up."""
+        self.assertRegex(JS, r"moving\.setAttribute\('aria-hidden', 'true'\)")
+        self.assertRegex(CSS, r"\.vh\{position:absolute")
+
+    def test_the_hero_shows_who_is_paid_and_waits_when_unseen(self):
+        label = re.search(r'id="scene"[^>]*aria-label="([^"]+)"', HTML).group(1)
+        for word in ("finder", "15 seeds", "is paid", "copier", "gets nothing"):
+            self.assertIn(word, label)
+        self.assertIn("Illustration of the mechanism", HTML)
+        self.assertRegex(JS, r"if \(!reduce\.matches\) playScene\(\)")
+        self.assertRegex(JS, r"const quiet = \(\) => document\.hidden \|\| \$\('hero'\)\.classList\.contains\('paused'\)")
+
+    def test_the_lying_validator_figures_are_the_recorded_ones(self):
+        section = re.search(r'<section id="chain">(.*?)</section>', HTML, re.S).group(1)
+        readme = (WEB.parent.parent / "README.md").read_text(encoding="utf-8")
+        for figure in ("48.3%", "51.7%"):
+            self.assertIn(figure, section)
+            self.assertIn(f"| {figure} |", readme)
 
     def test_hidden_fields_stay_hidden(self):
         self.assertRegex(CSS, r"\[hidden\]\{display:none!important\}")

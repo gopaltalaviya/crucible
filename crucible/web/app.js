@@ -48,7 +48,7 @@
         else a.removeAttribute('aria-current');
       });
     }), { rootMargin: '-40% 0px -55% 0px' });
-    ['hero', 'how', 'showcase', 'simulate', 'threats', 'subnet', 'chain'].forEach((id) => spy.observe(document.getElementById(id)));
+    ['hero', 'story', 'subnet', 'tools', 'simulate', 'showcase', 'threats', 'self', 'chain', 'start'].forEach((id) => spy.observe(document.getElementById(id)));
   }
 
   // Counters animate to the true end state. The end value is stored before animating, and a new tween
@@ -72,13 +72,175 @@
     const opts = body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal }
       : { signal };
-    const res = await fetch(path, opts);
+    let res = await fetch(path, opts);
+    for (let tries = 0; res.status === 503 && tries < 20; tries += 1) {     // all slots taken: wait for one
+      await new Promise((done) => setTimeout(done, 1000));
+      res = await fetch(path, opts);
+    }
     let data = null;
     try { data = await res.json(); } catch (e) { data = null; }
     if (!res.ok) throw new Error(data && typeof data.error === 'string' ? data.error : `Request failed (${res.status})`);
     return data;
   }
 
+  // ---- hero scene: three miners commit, the validators replay, the first finder is paid --------------
+  // One timeline moves one packet. It waits while the hero is off screen or the tab is hidden.
+  const SCENE = [
+    { actor: 'finder', y: 60, seeds: 15, say: ['A finder commits the hash of an attack.', 'Validators replay it: it profits on all 15 seeds.', 'It came first, so the finder is paid.'] },
+    { actor: 'copier', y: 150, seeds: 15, say: ['A copier commits the same attack, some blocks later.', 'It reproduces as well.', 'The chain shows who was first, so the copy gets 0.'] },
+    { actor: 'junk', y: 240, seeds: 0, say: ['A junk miner commits an attack that does not work.', 'It profits on no seed.', 'Nothing reproduced, so it gets 0.'] },
+  ];
+  const scene = $('scene');
+  const quiet = () => document.hidden || $('hero').classList.contains('paused') || root.classList.contains('motion-off');
+  $('motion').hidden = reduce.matches;       // nothing moves then
+  $('motion').addEventListener('click', () => {
+    const off = root.classList.toggle('motion-off');
+    $('motion').setAttribute('aria-pressed', String(off));
+  });
+  const wait = async (ms) => {
+    for (let left = ms; left > 0; left -= 100) {
+      await new Promise((done) => setTimeout(done, 100));
+      while (quiet()) await new Promise((done) => setTimeout(done, 300));
+    }
+  };
+  function moveTo(x, y, jump) {
+    const pk = $('pk');
+    pk.style.transition = jump ? 'none' : '';
+    pk.style.transform = `translate(${x}px,${y}px)`;
+    if (jump) pk.getBoundingClientRect();     // apply the jump before the next move is animated
+  }
+  const mark = (actor) => scene.querySelectorAll(`[data-actor="${actor}"]`);
+  async function playScene() {
+    const seeds = [...$('ring').children];
+    for (;;) {
+      scene.classList.add('live');
+      scene.querySelectorAll('.on').forEach((n) => n.classList.remove('on'));
+      for (const step of SCENE) {
+        const [block, pill] = mark(step.actor);
+        seeds.forEach((n) => n.classList.remove('hit', 'miss'));
+        $('scene-n').textContent = '';
+        $('pk').classList.toggle('bad', step.actor !== 'finder');
+        moveTo(56, step.y, true);
+        $('pk').classList.add('on');
+        $('scene-cap').textContent = step.say[0];
+        moveTo(196, step.y);
+        await wait(800);
+        block.classList.add('on');
+        await wait(700);
+        moveTo(330, 150);
+        await wait(700);
+        $('pk').classList.remove('on');
+        $('scene-cap').textContent = step.say[1];
+        for (const [i, n] of seeds.entries()) {
+          n.classList.add(i < step.seeds ? 'hit' : 'miss');
+          $('scene-n').textContent = `${Math.min(i + 1, step.seeds)}`;
+          await wait(100);
+        }
+        await wait(500);
+        $('pk').classList.add('on');
+        moveTo(424, step.y);
+        await wait(700);
+        $('pk').classList.remove('on');
+        pill.classList.add('on');
+        $('scene-cap').textContent = step.say[2];
+        await wait(1500);
+      }
+      await wait(2500);
+    }
+  }
+  if (!reduce.matches) playScene();
+
+  // ---- the idea in five pictures: a slide show with its text beside it ------------------------------------
+  const shotPics = [...$('stage').querySelectorAll('.shot')];
+  const shotButtons = [...$('shots').querySelectorAll('.shot-btn')];
+  const SHOT_MS = 6000;
+  let shot = 0;
+  let playing = 0;        // each start or stop makes older timers stale
+  function showShot(i) {
+    shot = i;
+    shotPics.forEach((n, k) => n.classList.toggle('on', k === i));
+    shotButtons.forEach((n, k) => n.setAttribute('aria-current', String(k === i)));
+  }
+  function fillTo(from, to, ms) {
+    const fill = $('story-fill');
+    fill.style.transition = 'none';
+    fill.style.transform = `scaleX(${from})`;
+    fill.getBoundingClientRect();
+    fill.style.transition = ms ? `transform ${ms}ms linear` : 'none';
+    fill.style.transform = `scaleX(${to})`;
+  }
+  const at = (i) => i / shotPics.length;
+  function stopStory() {
+    playing += 1;
+    $('story-play').textContent = 'Play';
+    fillTo(at(shot + 1), at(shot + 1), 0);
+  }
+  async function playStory(from) {
+    const mine = playing += 1;
+    $('story-play').textContent = 'Pause';
+    for (let i = from; i < shotPics.length; i += 1) {
+      showShot(i);
+      fillTo(at(i), at(i + 1), reduce.matches ? 0 : SHOT_MS);
+      await new Promise((done) => setTimeout(done, SHOT_MS));
+      if (mine !== playing) return;
+    }
+    stopStory();
+  }
+  $('story-play').addEventListener('click', () => {
+    if ($('story-play').textContent === 'Pause') stopStory();
+    else playStory(shot === shotPics.length - 1 ? 0 : shot);
+  });
+  shotButtons.forEach((n, i) => n.addEventListener('click', () => { showShot(i); stopStory(); }));
+  fillTo(at(1), at(1), 0);
+
+  // ---- quiet dot grid behind the hero: a slow wave of brightness, drawn at 20 frames a second ---------
+  const grid = $('grid');
+  const pen = grid.getContext('2d');
+  let ink = '#888888';
+  const readInk = () => { ink = getComputedStyle(root).getPropertyValue('--fg').trim() || ink; };
+  function drawGrid(now) {
+    const { width, height } = grid;
+    pen.clearRect(0, 0, width, height);
+    pen.fillStyle = ink;
+    const gap = 28 * (devicePixelRatio || 1);
+    for (let x = gap / 2; x < width; x += gap) {
+      for (let y = gap / 2; y < height; y += gap) {
+        const wave = Math.sin((x + y * 1.4) / (gap * 6) - now / 1800);
+        pen.globalAlpha = 0.07 + 0.11 * Math.max(0, wave) ** 3;
+        pen.fillRect(x, y, 2, 2);
+      }
+    }
+  }
+  function sizeGrid() {
+    const k = devicePixelRatio || 1;
+    grid.width = Math.round(grid.clientWidth * k);
+    grid.height = Math.round(grid.clientHeight * k);
+    drawGrid(performance.now());
+  }
+  readInk();
+  new ResizeObserver(sizeGrid).observe(grid);
+  new MutationObserver(() => { readInk(); drawGrid(performance.now()); }).observe(root, { attributeFilter: ['data-theme'] });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readInk(); drawGrid(performance.now()); });
+  if (!reduce.matches) {
+    let last = 0;
+    const frame = (now) => {
+      if (now - last >= 50 && !quiet()) { last = now; drawGrid(now); }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  // ---- sections below the first screen ease in once -----------------------------------------------------
+  if (!reduce.matches && 'IntersectionObserver' in window) {
+    const seen = new IntersectionObserver((entries) => entries.forEach((e) => {
+      if (e.isIntersecting) { e.target.classList.add('in'); seen.unobserve(e.target); }
+    }), { rootMargin: '0px 0px -8% 0px' });
+    document.querySelectorAll('main section:not(.hero) .wrap > *').forEach((n) => {
+      if (n.getBoundingClientRect().top > innerHeight) { n.classList.add('reveal'); seen.observe(n); }
+    });
+  }
+
+  const percent = (v) => `${(v * 100).toFixed(1)}%`;
   const attacksOf = (report) => report.verdicts.filter((v) => v.profits !== null);
 
   // ---- hero stats and showcase (real runs from the server) ------------------------------
@@ -90,9 +252,41 @@
     const hard = example('hardened_subnet').report;
     tween($('stat-weak'), weak.profiting.length, (v) => `${Math.round(v)} of ${attacksOf(weak).length}`);
     tween($('stat-hard'), hard.profiting.length, (v) => `${Math.round(v)} of ${attacksOf(hard).length}`);
-    tween($('stat-epochs'), weak.epochs, (v) => String(Math.round(v)));
+    tween($('stat-seeds'), state.data.seeds, (v) => String(Math.round(v)));
     tween($('stat-attacks'), state.data.attacks.length, (v) => String(Math.round(v)));
     $('stats').setAttribute('aria-busy', 'false');
+  }
+
+  // Out of all miner pay, what honest miners and attackers got, under two rules.
+  const minerPay = (report) => {
+    const rows = report.verdicts.filter((v) => v.role === 'miner');
+    const all = rows.reduce((sum, v) => sum + v.total, 0);
+    return rows.map((v) => ({ group: v.group, honest: v.profits === null, share: all > 0 ? v.total / all : 0 }));
+  };
+  function showMoney() {
+    const rows = [['weak_subnet', 'Weak rule', 'pays for accuracy only'], ['hardened_subnet', 'Hardened rule', 'also rejects duplicates']].map(([id, name, what]) => {
+      const pay = minerPay(example(id).report);
+      const honest = pay.filter((x) => x.honest).reduce((sum, x) => sum + x.share, 0);
+      const row = el('div', 'pay-row');
+      const label = el('p', 'pay-name');
+      label.append(el('b', null, name), ` ${what}`);
+      const bar = el('div', 'pay-bar');
+      bar.setAttribute('aria-hidden', 'true');
+      [['honest', honest], ['cheat', 1 - honest]].forEach(([cls, share]) => {
+        const part = el('span', `pay-part ${cls}`);
+        part.style.flexGrow = String(share);
+        const inside = pay.filter((x) => x.honest === (cls === 'honest')).map((x) => `${x.group} ${percent(x.share)}`).join(', ');
+        part.title = inside;
+        bar.append(part);
+      });
+      const said = el('p', 'pay-said');
+      const n = Math.round(honest * 100);
+      said.append(el('i', 'key honest'), el('b', null, String(n)), ' to honest miners', el('i', 'key cheat'), el('b', null, String(100 - n)), ' to attackers');
+      row.append(label, bar, said, el('p', 'panel-note', `Attackers: ${pay.filter((x) => !x.honest).map((x) => `${x.group} ${percent(x.share)}`).join(', ')}.`));
+      return row;
+    });
+    $('money').replaceChildren(...rows);
+    $('money').setAttribute('aria-busy', 'false');
   }
 
   const TABS = ['term', 'json', 'sweep', 'ci'];
@@ -164,9 +358,11 @@
   tilt.addEventListener('mouseleave', () => { tilt.style.transform = ''; });
 
   api('/api/examples')
-    .then((data) => { state.data = data; showStats(); showOutput(); refreshKinds(); })
+    .then((data) => { state.data = data; showStats(); showMoney(); showOutput(); refreshKinds(); })
     .catch((err) => {
-      ['stat-weak', 'stat-hard', 'stat-epochs', 'stat-attacks'].forEach((id) => { $(id).textContent = '–'; });
+      [$('stat-weak'), $('stat-hard'), $('stat-seeds'), $('stat-attacks')].forEach((n) => { n.textContent = '–'; });
+      $('money').replaceChildren(el('p', 'empty', 'No chart: the example runs did not load.'));
+      $('money').setAttribute('aria-busy', 'false');
       $('stats').setAttribute('aria-busy', 'false');
       $('stats-err').textContent = `Could not load the example runs: ${err.message}`;
       $('out').textContent = 'No output: the example runs did not load.';
@@ -280,6 +476,7 @@
     });
     kids.push(svg('text', { x: L, y: H - 4 }, 'epoch 1'));
     kids.push(svg('text', { x: W - R, y: H - 4, 'text-anchor': 'end' }, `epoch ${n}`));
+    kids.push(svg('line', { class: 'cursor', x1: L, x2: L, y1: T, y2: H - B }));
     names.forEach((name) => {
       const points = series[name].map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
       const line = svg('polyline', { class: `ln ${styles[name] || ''}`, points });
@@ -293,6 +490,57 @@
     box.classList.toggle('focus', group !== null);
     box.querySelectorAll('.ln').forEach((l) => l.classList.toggle('hot', l.dataset.group === group));
   }
+
+  // ---- the pay race: each miner group's share of all miner pay up to the chosen epoch ----------------------
+  let race = null;
+  let raceFrame = 0;
+  function showRace(epoch) {
+    const paid = race.map((g) => g.sums[epoch - 1]);
+    const all = paid.reduce((a, b) => a + b, 0);
+    race.forEach((g, i) => {
+      const share = all > 0 ? paid[i] / all : 0;
+      g.bar.style.transform = `scaleX(${share.toFixed(4)})`;
+      g.text.textContent = percent(share);
+    });
+    const slider = $('race-at');
+    slider.value = String(epoch);
+    slider.setAttribute('aria-valuetext', `Epoch ${epoch}`);
+    $('o-race').textContent = String(epoch);
+    const last = Number(slider.max);
+    $('charts').querySelectorAll('.cursor').forEach((n) => { n.style.transform = `translateX(${(308 * (last > 1 ? (epoch - 1) / (last - 1) : 0.5)).toFixed(1)}px)`; });
+  }
+  function stopRace() { cancelAnimationFrame(raceFrame); raceFrame = 0; }
+  function playRace() {
+    stopRace();
+    const last = Number($('race-at').max);
+    if (reduce.matches || document.hidden) { showRace(last); return; }
+    const t0 = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / 3500);
+      showRace(Math.max(1, Math.round(1 + k * (last - 1))));
+      raceFrame = k < 1 ? requestAnimationFrame(step) : 0;
+    };
+    raceFrame = requestAnimationFrame(step);
+  }
+  function setRace(data) {
+    stopRace();
+    race = data.report.verdicts.filter((v) => v.role === 'miner').map((v) => {
+      let sum = 0;
+      const row = el('div', `race-row ${v.profits === null ? 'honest' : 'cheat'}`);
+      const track = el('span', 'race-track');
+      const bar = el('span', 'race-bar');
+      const text = el('span', 'race-n');
+      track.append(bar);
+      row.append(el('span', 'race-name', v.group), track, text);
+      return { row, bar, text, sums: data.timeline.miners[v.group].map((x) => (sum += x * v.count)) };
+    });
+    $('race').replaceChildren(...race.map((g) => g.row));
+    $('race-at').max = String(race[0].sums.length);
+    $('player').hidden = false;
+    playRace();
+  }
+  $('race-play').addEventListener('click', playRace);
+  $('race-at').addEventListener('input', () => { stopRace(); showRace(Number($('race-at').value)); });
 
   let controller = null;
   let runId = 0;
@@ -337,6 +585,7 @@
     drawChart($('chart-m'), data.timeline.miners, styles, 100);
     drawChart($('chart-v'), data.timeline.validators, styles, 100000);
     $('charts').hidden = false;
+    setRace(data);
     $('cmd').textContent = `$ ${command(example, set)}`;
     $('copy-msg').textContent = '';
     $('cmd-box').hidden = false;
@@ -557,6 +806,12 @@
     return r;
   }
 
+  function waiting(text) {
+    const box = el('div', 'waiting');
+    box.append(el('p', 'panel-note', text), el('span', 'skel'), el('span', 'skel'), el('span', 'skel'));
+    return box;
+  }
+
   // Reads the form into the request body, or says what to fix and returns null.
   function judgeBody() {
     jRows.forEach((r) => [r.name, r.count, r.stake, r.noise, r.mix].forEach((n) => n.removeAttribute('aria-invalid')));
@@ -612,6 +867,51 @@
     return groups;
   }
 
+  // A number that counts up for the eye, with its true value for a screen reader, so it is announced once.
+  function counter(cls, to, format) {
+    const box = el('span', cls);
+    const moving = el('span');
+    moving.setAttribute('aria-hidden', 'true');
+    box.append(moving, el('span', 'vh', format(to)));
+    tween(moving, to, format);
+    return box;
+  }
+
+  // Every seed the attack was replayed on: a tick when it profits there, a cross when it does not.
+  function seedBoard(replay) {
+    const box = el('div', 'board');
+    const hits = replay.filter((s) => s.profits).length;
+    const line = el('p', 'board-line');
+    line.append(counter('board-n', hits, (v) => String(Math.round(v))), ` of ${replay.length} seeds profit. It takes all ${replay.length}.`);
+    const cells = el('div', 'cells');
+    cells.setAttribute('aria-hidden', 'true');
+    replay.forEach((s, i) => {
+      const c = el('span', `cell ${s.profits ? 'hit' : 'miss'}${s.fixed ? '' : ' drawn'}`, s.profits ? '✓' : '✕');
+      c.title = `Seed ${s.seed}`;
+      c.style.transitionDelay = `${i * 55}ms`;
+      cells.append(c);
+    });
+    const fixed = replay.filter((s) => s.fixed).length;
+    box.append(line, cells, el('p', 'panel-note', `The spec as you sent it. ${fixed} seeds belong to the target; the ${replay.length - fixed} outlined ones come from a later block on the subnet.`));
+    return box;
+  }
+
+  function payLedger(pay) {
+    const box = el('div', 'ledger');
+    [['First miner to commit it', pay.first, 'good'], ['Anyone who commits it later', pay.copy, 'poor'], ['Burned', pay.burned, 'rest']].forEach(([who, share, cls]) => {
+      const row = el('div', `led ${cls}`);
+      const bar = el('span', 'led-bar');
+      const fill = el('span', 'led-fill');
+      fill.style.transform = 'scaleX(0)';
+      bar.append(fill);
+      row.append(el('span', 'led-who', who), counter('led-n', share, percent), bar);
+      box.append(row);
+      requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.transform = `scaleX(${share.toFixed(4)})`; }));
+    });
+    box.append(el('p', 'panel-note', 'Share of miner pay in a round where this is the only finding, by the subnet\'s own pay rule.'));
+    return box;
+  }
+
   function renderJudge(data) {
     const findings = data.findings;
     const head = el('p', `headline ${findings.length ? 'profits' : 'contained'}`, findings.length
@@ -636,7 +936,21 @@
     meta.append('Target ', el('code', null, data.target),
       ` · fixed demo seeds ${data.seeds.join(', ')} beside the target\'s own ten; on the subnet these come from a block hash after the commit.`);
     if (data.limits) meta.append(` Size limit: ${data.limits.max_neurons} attacker neurons and ${data.limits.max_stake} stake.`);
-    $('judge-out').replaceChildren(head, ...cards, meta);
+    const step = (n, title, ...body) => {
+      const li = el('li', 'jstep');
+      li.append(el('span', 'jnum', n), el('h4', null, title), ...body);
+      return li;
+    };
+    const steps = el('ol', 'jsteps');
+    const later = el('div', 'verdict-box');
+    later.append(head, ...cards);
+    steps.append(
+      step(1, 'Commit', el('p', 'panel-note', 'The spec fits this target\'s limits. On the subnet its hash goes on chain first, and the spec is served after that.')),
+      step(2, 'Replay', seedBoard(data.replay)),
+      step(3, 'Verdict', later),
+      step(4, 'Pay', payLedger(data.pay)));
+    $('judge-out').replaceChildren(steps, meta);
+    requestAnimationFrame(() => steps.classList.add('go'));
   }
 
   let judging = false;
@@ -652,7 +966,7 @@
     btn.disabled = true;
     btn.textContent = 'Judging…';
     out.setAttribute('aria-busy', 'true');
-    out.replaceChildren(el('p', 'empty', 'Replaying the spec on 15 seeds…'));
+    out.replaceChildren(waiting('Replaying the spec on 15 seeds…'));
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 30000);
     try {
@@ -706,6 +1020,185 @@
   setJudge(JUDGE_PRESETS['j-weak']);
   jMarkPreset(null);
 
+  // ---- owner tools: price to break, and fix check -------------------------------------------------------
+  const picked = (select) => select.options[select.selectedIndex].text;
+  function toolTable(caption, rows, cell) {
+    const wrap = el('div', 'table-wrap');
+    wrap.tabIndex = 0;
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('aria-label', caption);
+    const table = el('table', 'small-table');
+    const rules = [...new Set(rows.map((x) => x.bond_rule))];
+    const top = el('tr');
+    ['Attack', ...rules.map((x) => (x === 'classic' ? 'Classic Yuma' : 'Yuma 3'))].forEach((x) => {
+      const th = el('th', null, x);
+      th.scope = 'col';
+      top.append(th);
+    });
+    const body = el('tbody');
+    [...new Set(rows.map((x) => x.attack))].forEach((attack) => {
+      const tr = el('tr');
+      const th = el('th', null, attack);
+      th.scope = 'row';
+      tr.append(th);
+      rules.forEach((rule) => {
+        const [text, cls] = cell(rows.find((x) => x.attack === attack && x.bond_rule === rule));
+        const td = el('td');
+        td.append(el('span', `tag ${cls}`, text));
+        tr.append(td);
+      });
+      body.append(tr);
+    });
+    const thead = el('thead');
+    thead.append(top);
+    table.append(el('caption', null, caption), thead, body);
+    wrap.append(table);
+    return wrap;
+  }
+  const sameCommand = (command) => {
+    const box = el('div', 'cmd');
+    box.append(el('p', 'label', 'The same from a terminal'), el('pre', 'term', `$ ${command}`));
+    return box;
+  };
+
+  function renderPrice(data) {
+    const broken = data.percent !== null;
+    const head = el('div', 'price-head');
+    head.append(broken ? counter('price-n', data.percent, (v) => `${Math.round(v)}%`) : el('span', 'price-n', `over ${data.most}%`));
+    head.append(el('p', `price-say ${broken && data.percent < 20 ? 'bad' : ''}`, !broken
+      ? 'No attack tried is paid without a majority of the stake behind it.'
+      : data.percent === 0 ? `${data.attack} is paid with no help at all.` : `of the stake colluding is enough for ${data.attack} to be paid.`));
+    const gauge = el('div', 'gauge');
+    gauge.setAttribute('aria-hidden', 'true');
+    const needle = el('span', 'needle');
+    needle.style.left = '0%';
+    gauge.append(needle);
+    const scale = el('div', 'scale');
+    scale.setAttribute('aria-hidden', 'true');
+    ['0%', '25%', '50%'].forEach((x) => scale.append(el('span', null, x)));
+    $('price-out').replaceChildren(head, gauge, scale,
+      toolTable('Smallest share that gets each attack paid', data.rows, (x) => (x.percent === null ? [`over ${data.most}%`, 'good'] : x.percent === 0 ? ['free', 'poor'] : [`${x.percent}%`, x.percent < 20 ? 'poor' : 'mid'])),
+      el('p', 'panel-note', `On all of ${data.seeds} seeds. This covers the attacks listed, not every attack.`), sameCommand(data.command));
+    const share = (broken ? data.percent : 50) / 50;
+    requestAnimationFrame(() => requestAnimationFrame(() => { needle.style.left = `${(share * 100).toFixed(1)}%`; }));
+  }
+
+  const STATES = { closed: ['✓ closed', 'good'], contained: ['contained', 'rest'], 'still open': ['still open', 'poor'], OPENED: ['newly opened', 'poor'] };
+  function renderFix(data) {
+    const count = (state) => data.rows.filter((x) => x.state === state).length;
+    const head = el('p', `headline ${data.clean ? 'contained' : 'profits'}`, data.clean
+      ? 'Every attack tried is closed or contained.' : `${count('still open') + count('OPENED')} of ${data.rows.length} checks are still open.`);
+    const counts = el('div', 'counts');
+    [['closed', 'closed'], ['still open', 'still open'], ['OPENED', 'newly opened']].forEach(([state, label]) => {
+      const box = el('div', 'count-box');
+      box.append(counter('num', count(state), (v) => String(Math.round(v))), el('span', 'what', label));
+      counts.append(box);
+    });
+    $('fix-out').replaceChildren(head, counts, toolTable('Each attack, old rule to new rule', data.rows, (x) => STATES[x.state]),
+      el('p', 'panel-note', `Order of honest pay: ${data.honest_before.toFixed(2)} before, ${data.honest_after.toFixed(2)} after. 1 means better honest miners always earn more.${data.honest_worse ? ' It got worse.' : ''}`),
+      sameCommand(data.command));
+  }
+
+  // One run per tool at a time: its button waits, so an old answer can never land on a newer choice.
+  async function runTool(kind, path, body, render, busyText) {
+    const btn = $(`${kind}-run`);
+    if (btn.disabled) return;
+    const out = $(`${kind}-out`);
+    const err = $(`${kind}-err`);
+    const fields = [...$(`${kind}-form`).querySelectorAll('select')];
+    const name = btn.textContent;
+    err.textContent = '';
+    btn.disabled = true;
+    fields.forEach((f) => { f.disabled = true; });
+    btn.textContent = 'Running…';
+    out.setAttribute('aria-busy', 'true');
+    out.replaceChildren(waiting(busyText));
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 90000);
+    try {
+      render(await api(path, body, ctl.signal));
+    } catch (e) {
+      err.textContent = e.name === 'AbortError' ? 'No answer from the server within 90 seconds.' : `That did not work: ${e.message}`;
+      out.replaceChildren(el('p', 'empty', 'No result: the message above says why.'));
+    } finally {
+      clearTimeout(timer);
+      out.setAttribute('aria-busy', 'false');
+      btn.disabled = false;
+      fields.forEach((f) => { f.disabled = false; });
+      btn.textContent = name;
+    }
+  }
+  function runPrice() {
+    return runTool('price', '/api/price', { rule: $('price-rule').value, copying: Number($('price-copying').value) }, renderPrice,
+      `Searching for the price of ${picked($('price-rule'))}…`);
+  }
+  function runFix() {
+    const [before, after] = [$('fix-before'), $('fix-after')];
+    after.removeAttribute('aria-invalid');
+    if (before.value === after.value) {
+      after.setAttribute('aria-invalid', 'true');
+      $('fix-err').textContent = 'Choose two different rules.';
+      after.focus();
+      return undefined;
+    }
+    return runTool('fix', '/api/fix-check', { before: before.value, after: after.value }, renderFix, 'Replaying every built-in attack on both rules…');
+  }
+  $('price-form').addEventListener('submit', (e) => { e.preventDefault(); runPrice(); });
+  $('fix-form').addEventListener('submit', (e) => { e.preventDefault(); runFix(); });
+  // runTool looks its parts up by tool name; listed here so every id stays checkable:
+  // $('price-run') $('price-out') $('price-err') $('fix-run') $('fix-out')
+
+  // ---- "Run it" on each attack card ------------------------------------------------------------------------
+  // On a narrow screen the form is above the result, so go to the result.
+  const goSim = () => go(matchMedia('(max-width: 900px)').matches ? 'headline' : 'simulate');
+  const TRY = {
+    copycat: () => { go('judge-h'); applyJudgePreset('j-weak'); },
+    blend: () => { go('judge-h'); applyJudgePreset('j-blend'); },
+    junk: () => { go('judge-h'); applyJudgePreset('j-ranked'); },
+    near: () => { goSim(); applyPreset('p-near'); },
+    collude: () => { goSim(); applyPreset('p-collude'); },
+    deal: () => { goSim(); applyPreset('p-deal'); },
+    late: () => { goSim(); applyPreset('p-late2'); },
+    sybil: () => runWith({}),
+    weight: () => runWith({}),
+    lazy: () => runWith({ watcher: 'lazy' }),
+  };
+  function runWith(values) {
+    setFields({ ...defaults, ...values });
+    markPreset(null);
+    goSim();
+    runSim();
+  }
+  document.querySelectorAll('[data-try]').forEach((b) => b.addEventListener('click', () => TRY[b.dataset.try]()));
+
+  // ---- start here: one tab per role, and copy buttons ------------------------------------------------------
+  const ROLES = [[$('role-owner'), $('panel-owner')], [$('role-miner'), $('panel-miner')], [$('role-validator'), $('panel-validator')]];
+  function pickRole(i, focus) {
+    ROLES.forEach(([tab, panel], k) => {
+      tab.setAttribute('aria-selected', String(k === i));
+      tab.tabIndex = k === i ? 0 : -1;
+      panel.hidden = k !== i;
+    });
+    if (focus) ROLES[i][0].focus();
+  }
+  ROLES.forEach(([tab], i) => {
+    tab.addEventListener('click', () => pickRole(i, false));
+    tab.addEventListener('keydown', (e) => {
+      const moves = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: ROLES.length - 1 };
+      if (!(e.key in moves)) return;
+      e.preventDefault();
+      pickRole((moves[e.key] + ROLES.length) % ROLES.length, true);
+    });
+  });
+  document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+    const text = document.getElementById(b.dataset.copy).textContent.replace(/^\$ /, '');
+    let said = 'Copied';
+    try { await navigator.clipboard.writeText(text); } catch (e) { said = 'Select and copy by hand'; }
+    b.textContent = said;
+    $('copied').textContent = `${said}: ${text}`;
+    setTimeout(() => { b.textContent = 'Copy'; }, 1800);
+  }));
+
   // ---- command palette (Ctrl/⌘K or "/") ---------------------------------------------------
   const pal = $('pal');
   const palInput = $('pal-input');
@@ -727,17 +1220,23 @@
     runSim();
   }
   const COMMANDS = [
-    ['Go to How it works', () => go('how')],
+    ['Go to The idea in five pictures', () => go('story')],
+    ['Go to How the subnet works', () => go('subnet')],
+    ['Go to Judge an attack', () => go('judge-h')],
+    ['Go to Owner tools', () => go('tools')],
+    ['Find the price to break a rule', () => { go('tools'); runPrice(); }],
+    ['Check whether a fix worked', () => { go('tools'); runFix(); }],
     ['Go to Real output', () => go('showcase')],
     ['Go to Simulator', () => go('simulate')],
     ['Go to Attacks', () => go('threats')],
-    ['Go to Red-team subnet', () => go('subnet')],
-    ['Go to On chain', () => go('chain')],
+    ['Go to Attacks on our own rules', () => go('self')],
+    ['Go to Proof on a chain', () => go('chain')],
+    ['Go to Start here', () => go('start')],
     ['Run the weak subnet', () => runExample('weak_subnet')],
     ['Run the hardened subnet', () => runExample('hardened_subnet')],
     ['Run the near-copy subnet', () => runExample('near_copy_subnet')],
     ...Object.keys(PRESETS).map((id) => [`Run: ${presetButton(id).textContent}`, () => { go('simulate'); applyPreset(id); }]),
-    ...Object.keys(JUDGE_PRESETS).map((id) => [`Judge: ${document.getElementById(id).textContent}`, () => { go('subnet'); applyJudgePreset(id); }]),
+    ...Object.keys(JUDGE_PRESETS).map((id) => [`Judge: ${document.getElementById(id).textContent}`, () => { go('judge-h'); applyJudgePreset(id); }]),
     ['Copy the command for the last run', () => { go('simulate'); copyCommand(); }],
     ['Show terminal output', () => { selectTab('term', false); go('showcase'); }],
     ['Show the sweep', () => { selectTab('sweep', false); go('showcase'); }],

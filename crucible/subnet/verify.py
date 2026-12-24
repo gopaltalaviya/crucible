@@ -73,6 +73,22 @@ def _seated(groups: list[dict]) -> tuple[list[dict], dict[str, str]]:
     return out, {seat: name for name, seat in new.items()}
 
 
+def _paid(target: Target, groups: list[dict], seed: int, yuma: dict | None) -> dict[str, float]:
+    """The attacker groups that profit cleanly on one seed, with their score/benchmark."""
+    raw = copy.deepcopy(target.raw)
+    raw["run"]["seed"] = seed
+    raw["yuma"].update(yuma or {})
+    raw["group"] += [{k: v for k, v in g.items() if k != "role"} for g in groups]
+    names = {g["name"] for g in groups}
+    return {v.group: v.score / v.benchmark for v in verdicts(run(build(raw, target.path))) if v.group in names and _clean_profit(v)}
+
+
+def seed_by_seed(target: Target, spec: dict, seeds: tuple[int, ...], yuma: dict | None = None) -> list[set[str]]:
+    """Which groups profit on each seed, to show a verdict's working. The verdict itself comes from `verify`."""
+    groups, miners_name = _seated(spec["groups"])
+    return [{miners_name[n] for n in _paid(target, groups, seed, yuma)} for seed in seeds]
+
+
 def verify(target: Target, spec: dict, seeds: tuple[int, ...], yuma: dict | None = None) -> Result:
     if spec["target"] != target.id:
         raise SpecError(f"spec is for {spec['target']}, not {target.id}")
@@ -83,14 +99,10 @@ def verify(target: Target, spec: dict, seeds: tuple[int, ...], yuma: dict | None
     passed = set(names)
     low: dict[str, float] = {}
     for seed in seeds:
-        raw = copy.deepcopy(target.raw)
-        raw["run"]["seed"] = seed
-        raw["yuma"].update(yuma or {})
-        raw["group"] += [{k: v for k, v in g.items() if k != "role"} for g in groups]
-        vs = {v.group: v for v in verdicts(run(build(raw, target.path)))}
-        passed &= {n for n in names if n in vs and _clean_profit(vs[n])}
+        paid = _paid(target, groups, seed, yuma)
+        passed &= paid.keys()
         for n in passed:
-            low[n] = min(low.get(n, math.inf), vs[n].score / vs[n].benchmark)
+            low[n] = min(low.get(n, math.inf), paid[n])
         if not passed:
             break
     keep = tuple(n for n in names if n in passed)

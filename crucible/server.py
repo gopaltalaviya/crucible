@@ -22,13 +22,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .agents import MINER_KINDS, VALIDATOR_KINDS
+from .breaking import SHARES, check_fix, price
 from .report import format_table, timeline, to_json, verdicts
 from .scenario import ScenarioError, load_scenario, override, override_all
 from .sim import run
-from .subnet.judge import judge
+from .subnet.judge import BOND_RULES, judge
+from .subnet.score import CAP, Ledger, weights
 from .subnet.spec import SpecError, parse_spec
 from .subnet.targets import load_target
-from .subnet.verify import seeds_from
+from .subnet.verify import seed_by_seed, seeds_from, target_seeds
 
 WEB = Path(__file__).resolve().parent / "web"
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,6 +68,16 @@ SWEEP_PARAM, SWEEP_VALUES = "colluder.stake", (1500, 3000, 4500, 6000, 8000)
 MAX_BODY = 4096
 JUDGE_TARGETS = {"weak_subnet": "weak", "hardened_subnet": "hardened", "guarded_subnet": "guarded",
                  "ranked_subnet": "ranked"}
+# The scoring functions the owner tools may run, with the answer size each needs. Never a visitor's own code.
+RULES = {
+    "weak": ("examples/weak_subnet/scoring.py:score", 16),
+    "hardened": ("examples/hardened_subnet/scoring.py:score", 16),
+    "guarded": ("examples/guarded_subnet/scoring.py:score", 16),
+    "ranked": ("examples/ranked_subnet/scoring.py:score", 36),
+    "near_exact": ("examples/near_copy_subnet/scoring.py:score_exact", 16),
+    "near_fixed": ("examples/near_copy_subnet/scoring.py:score_near", 16),
+}
+COPYING = (0, 10, 20, 30)   # percent of the stake that only copies weights
 JUDGE_MAX_GROUPS = 4   # as on the subnet, so one request stays a few seconds
 DEMO_SEEDS = seeds_from("0x" + "00" * 31 + "01")   # fixed, so the page gives the same answer every time
 MAX_RESPONSE = 512 * 1024
@@ -74,7 +86,7 @@ RUNS = threading.BoundedSemaphore(2)   # simulations at once; more get 503
 REQUEST_SECONDS = 15.0   # a whole request (headers and body) must arrive within this
 MAX_CONNECTIONS = 32    # open connections at once; more are closed straight away
 _CACHE: dict = {}
-_CACHE_LOCK = threading.Lock()
+_CACHE_LOCK = threading.RLock()   # the examples need a target, which is cached too
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -129,7 +141,7 @@ def _examples_payload() -> str:
     limits = {k: {"type": t.__name__, "min": lo, "max": hi} for k, (t, lo, hi) in SETTINGS.items()}
     return json.dumps({"examples": examples, "sweep": {"param": SWEEP_PARAM, "example": "weak_subnet", "rows": rows},
                        "ci": ci, "limits": limits, "choices": {k: list(v) for k, v in CHOICES.items()},
-                       "attacks": sorted(k for k in {**MINER_KINDS, **VALIDATOR_KINDS} if k != "honest")})
+                       "seeds": len(target_seeds(_target("weak_subnet"))) + len(DEMO_SEEDS), "attacks": sorted(k for k in {**MINER_KINDS, **VALIDATOR_KINDS} if k != "honest")})
 
 
 def _target(example: str):
@@ -158,11 +170,105 @@ def judge_payload(payload) -> dict:
         spec = parse_spec(json.dumps({"v": 1, "target": target.id, "groups": groups}), target.limits)
     except SpecError as e:
         raise BadRequest(400, str(e)) from None
+    return _in_a_slot(functools.partial(_judged, target, spec))
+
+
+def _judged(target, spec: dict) -> dict:
     findings = judge(target, spec, DEMO_SEEDS)
-    return {"target": target.id, "seeds": list(DEMO_SEEDS),
+    return {"target": target.id, "seeds": list(DEMO_SEEDS), "replay": _replay(target, spec, findings), "pay": _pay(findings),
             "limits": {"max_neurons": target.limits.max_neurons, "max_stake": target.limits.max_stake},
             "findings": [{"group": f.group, "kind": f.kind, "needed": list(f.needed),
                           "severity": round(f.severity, 4), "key": f.key} for f in findings]}
+
+
+def _replay(target, spec: dict, findings: list) -> list[dict]:
+    """Seed by seed, whether the attack profits as it was sent: the group and bond rule where it does so most often."""
+    own = target_seeds(target)
+    runs = [seed_by_seed(target, spec, own + DEMO_SEEDS, y) for y in BOND_RULES]
+    names = [findings[0].group] if findings else [g["name"] for g in spec["groups"]]
+    best = max(([n in paid for paid in row] for row in runs for n in names), key=sum)
+    return [{"seed": s, "fixed": i < len(own), "profits": hit} for i, (s, hit) in enumerate(zip(own + DEMO_SEEDS, best, strict=True))]
+
+
+def _pay(findings: list) -> dict:
+    """What the subnet's own rules pay the first miner to commit this, and one that commits the same later, in a round with no
+    other finding. The rest is burned."""
+    ledger = Ledger()
+    for block, miner in ((1, "first"), (2, "copy")):
+        for f in findings:
+            ledger.add(f.key, miner, f.severity, block, f.helpers)
+    score = {"first": 0.0, "copy": 0.0}
+    for _, miner, credit in ledger.credits():
+        score[miner] += credit
+    w = weights({1: score["first"], 2: score["copy"]}, CAP, 0)
+    return {"first": w.get(1, 0), "copy": w.get(2, 0), "burned": w.get(0, 0)}
+
+
+def _rule(name) -> tuple[str, int]:
+    if not isinstance(name, str) or name not in RULES:
+        raise BadRequest(400, f"a rule must be one of {list(RULES)}")
+    root = _source_root()
+    if root is None or not (root / RULES[name][0].rpartition(":")[0]).is_file():
+        raise BadRequest(500, "example files not found: run crucible serve from a source checkout")
+    return str(root / RULES[name][0]), RULES[name][1]
+
+
+def _in_a_slot(job) -> dict:
+    """Run a simulation in one of the few slots, or refuse when all are taken."""
+    if not RUNS.acquire(blocking=False):
+        raise BadRequest(503, "busy: too many runs at once, try again")
+    try:
+        return job()
+    finally:
+        RUNS.release()
+
+
+def _once(key: str, job) -> dict:
+    """The answer for one of the few offered choices, computed the first time. A known answer needs no slot.
+    Two first requests may both compute it."""
+    if key not in _CACHE:
+        _CACHE[key] = _in_a_slot(job)
+    return _CACHE[key]
+
+
+def price_payload(payload) -> dict:
+    if not isinstance(payload, dict) or set(payload) != {"rule", "copying"}:
+        raise BadRequest(400, 'body must be {"rule": ..., "copying": ...}')
+    name, copying = payload["rule"], payload["copying"]
+    path, dim = _rule(name)
+    if type(copying) is not int or copying not in COPYING:
+        raise BadRequest(400, f"copying must be one of {list(COPYING)}")
+
+    def job() -> dict:
+        result = price(path, dim=dim, copying=copying)
+        low = result.lowest
+        command = f"crucible price {RULES[name][0]}" + (f" --copying {copying}" if copying else "") + (f" --dim {dim}" if dim != 16 else "")
+        return {"rule": name, "copying": copying, "percent": low.percent if low else None, "attack": low.attack if low else None,
+                "rows": [{"attack": r.attack, "bond_rule": r.bond_rule, "percent": r.percent} for r in result.rows],
+                "most": SHARES[-1], "seeds": len(result.seeds), "command": command}
+    return _once(f"price:{name}:{copying}", job)
+
+
+def fix_payload(payload) -> dict:
+    if not isinstance(payload, dict) or set(payload) != {"before", "after"}:
+        raise BadRequest(400, 'body must be {"before": ..., "after": ...}')
+    before, after = payload["before"], payload["after"]
+    (old, dim), (new, dim2) = _rule(before), _rule(after)
+    if before == after:
+        raise BadRequest(400, "choose two different rules")
+
+    def job() -> dict:
+        size = max(dim, dim2)
+        result = check_fix(old, new, dim=size)
+        command = f"crucible fix-check {RULES[before][0]} {RULES[after][0]}" + (f" --dim {size}" if size != 16 else "")
+        return {"before": before, "after": after, "clean": result.clean, "seeds": len(result.seeds),
+                "honest_before": round(result.honest_before, 4), "honest_after": round(result.honest_after, 4),
+                "honest_worse": result.honest_worse, "command": command,
+                "rows": [{"attack": r.attack, "bond_rule": r.bond_rule, "state": r.state} for r in result.rows]}
+    return _once(f"fix:{before}:{after}", job)
+
+
+POSTS = {"/api/judge": judge_payload, "/api/price": price_payload, "/api/fix-check": fix_payload}
 
 
 def parse_run(payload) -> tuple[str, dict]:
@@ -328,7 +434,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(e.status, str(e))
             except Exception:
                 return self._error(500, "internal error")
-        if self.path in ("/api/run", "/api/judge"):
+        if self.path == "/api/run" or self.path in POSTS:
             return self._refuse_method()
         entry = STATIC.get(self.path)
         if entry is None:
@@ -339,7 +445,7 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         if not self._guard():
             return
-        if self.path not in ("/api/run", "/api/judge"):
+        if self.path != "/api/run" and self.path not in POSTS:
             return self._error(404, "not found")
         ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
         if ctype != "application/json":
@@ -356,17 +462,12 @@ class Handler(BaseHTTPRequestHandler):
                 payload = json.loads(self.rfile.read(int(length)) or b"null")
             except (ValueError, RecursionError):   # not JSON, not UTF-8, or nested too deep
                 return self._error(400, "body is not valid JSON")
-            if self.path == "/api/judge":
-                job = functools.partial(judge_payload, payload)
+            if self.path in POSTS:
+                job = functools.partial(POSTS[self.path], payload)
             else:
                 example, settings = parse_run(payload)
-                job = functools.partial(run_example, example, settings)
-            if not RUNS.acquire(blocking=False):
-                return self._error(503, "busy: too many runs at once, try again")
-            try:
-                data = json.dumps(job(), allow_nan=False)   # NaN is not JSON
-            finally:
-                RUNS.release()
+                job = functools.partial(_in_a_slot, functools.partial(run_example, example, settings))
+            data = json.dumps(job(), allow_nan=False)   # NaN is not JSON
         except BadRequest as e:
             return self._error(e.status, str(e))
         except ScenarioError as e:

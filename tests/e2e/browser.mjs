@@ -78,7 +78,7 @@ async function main() {
   await until(`document.getElementById('stats')?.getAttribute('aria-busy') === 'false'`, 'the example runs to load');
 
   const out = { width, problems, runs, presets: {} };
-  out.stats = await evaluate(`Object.fromEntries(['stat-weak','stat-hard','stat-epochs','stat-attacks']
+  out.stats = await evaluate(`Object.fromEntries(['stat-weak','stat-hard','stat-seeds','stat-attacks']
     .map((i) => [i, document.getElementById(i).textContent]))`);
   out.statsError = await evaluate(`document.getElementById('stats-err')?.textContent || ''`);
 
@@ -98,6 +98,44 @@ async function main() {
       lines: document.querySelectorAll('#charts .ln').length,
     })`);
   }
+  // The judge and the owner tools, one after the other: the server runs two jobs at a time.
+  const text = (sel) => `document.querySelector('${sel}')?.textContent || ''`;
+  out.judge = {};
+  for (const id of ['j-weak', 'j-hard']) {
+    await evaluate(`document.getElementById('${id}').click()`);
+    await until(`document.getElementById('judge-out').getAttribute('aria-busy') === 'false' && !document.getElementById('judge-run').disabled`, id);
+    out.judge[id] = await evaluate(`({ cells: [...document.querySelectorAll('.cell')].map((c) => c.textContent).join(''),
+      headline: ${text('#judge-out .headline')}, pay: [...document.querySelectorAll('.led-n .vh')].map((n) => n.textContent),
+      error: ${text('#judge-err')} })`);
+  }
+  out.tools = {};
+  for (const [kind, shown] of [['price', '.price-n .vh'], ['fix', '#fix-out .headline']]) {
+    await evaluate(`document.getElementById('${kind}-run').click()`);
+    await until(`!document.getElementById('${kind}-run').disabled`, `${kind} to finish`, 90000);
+    out.tools[kind] = await evaluate(`({ shown: ${text(shown)}, error: ${text(`#${kind}-err`)},
+      rows: document.querySelectorAll('#${kind}-out tbody tr').length })`);
+  }
+  await evaluate(`(() => { const [a, b] = [document.getElementById('fix-before'), document.getElementById('fix-after')]; b.value = a.value; document.getElementById('fix-run').click(); })()`);
+  out.tools.same = await evaluate(`({ error: ${text('#fix-err')}, invalid: document.getElementById('fix-after').getAttribute('aria-invalid') })`);
+  // The picture story, the money chart, the role tabs, and "Run it" on every attack card.
+  out.story = await evaluate(`[...document.querySelectorAll('.shot-btn')].map((b, i) => { b.click();
+    return [...document.querySelectorAll('.shot')].map((s) => s.classList.contains('on')).indexOf(true) === i
+      && document.querySelectorAll('.shot.on').length === 1 && b.getAttribute('aria-current') === 'true'; })`);
+  await evaluate(`document.getElementById('story-play').click()`);
+  out.playing = await evaluate(`({ button: ${text('#story-play')}, first: document.querySelector('.shot').classList.contains('on') })`);
+  await evaluate(`document.getElementById('story-play').click()`);
+  out.money = await evaluate(`[...document.querySelectorAll('.pay-said')].map((p) => [...p.querySelectorAll('b')].map((b) => b.textContent))`);
+  out.roles = await evaluate(`['owner', 'miner', 'validator'].map((r) => { document.getElementById('role-' + r).click();
+    return [...document.querySelectorAll('.role')].filter((p) => !p.hidden).map((p) => p.id).join(); })`);
+  out.tries = {};
+  for (const key of await evaluate(`[...document.querySelectorAll('[data-try]')].map((b) => b.dataset.try)`)) {
+    await evaluate(`document.getElementById('headline').textContent = ''; document.getElementById('judge-out').replaceChildren(); document.querySelector('[data-try="${key}"]').click()`);
+    await until(`(${text('#headline')} || ${text('#judge-out .headline')}) && !document.getElementById('run').disabled && !document.getElementById('judge-run').disabled`, `the ${key} card`);
+    out.tries[key] = await evaluate(`({ said: ${text('#headline')} || ${text('#judge-out .headline')}, error: ${text('#sim-err')} + ${text('#judge-err')},
+      race: [...document.querySelectorAll('.race-n')].map((n) => n.textContent), epoch: ${text('#o-race')} })`);
+  }
+  out.scene = await evaluate(`({ caption: ${text('#scene-cap')}, live: document.getElementById('scene').classList.contains('live') })`);
+  out.unseen = await evaluate(`document.querySelectorAll('.reveal').length`);
   out.overflow = await evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth');
   ws.close();
   return out;

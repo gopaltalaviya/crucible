@@ -7,7 +7,7 @@ No wallet, chain or key is needed unless a line says so.
 git clone https://github.com/gopaltalaviya/crucible && cd crucible && pip install -e .
 crucible subnet selfaudit                                   # 18 attacks on our own reward rules
 crucible audit examples/weak_subnet/scoring.py:score        # every built-in attack on one scoring function
-crucible serve                                              # then open "Judge an attack"
+crucible serve                                              # then open "Judge an attack" or "For subnet owners"
 ```
 
 ## Incentive design
