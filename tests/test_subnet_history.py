@@ -3,22 +3,38 @@ hides an earlier finding, and it pays nobody on a history it has not finished re
 
 import json
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from crucible.subnet import validator as node
 from crucible.subnet.miner import make_server, on_chain
 from crucible.subnet.protocol import DELAY, DEPTH, ProtocolError, parse_commit
 from crucible.subnet.spec import NONCE_BYTES
-from crucible.subnet.validator import Validator, fetch
+from crucible.subnet.validator import WINDOW, Validator, fetch
 from tests.test_subnet_node import COPY, JUNK, NodeCase
 from tests.test_subnet_review import http, raw_server
 
 A = "a" * 64
 RING = [{"name": "r", "kind": "sybil", "count": 3}]
+
+
+@contextmanager
+def slow_judging():
+    """Every replay takes a whole turn's time on the validator's clock, so a turn is one spec."""
+    skipped, judge = [0.0], node.findings_of
+
+    def slow(*a):
+        skipped[0] += node.DEADLINE
+        return judge(*a)
+    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + skipped[0])
+    with mock.patch.object(node, "findings_of", slow), mock.patch.object(node, "time", clock):
+        yield
 
 
 class HistoryCase(NodeCase):
@@ -129,14 +145,16 @@ class PayTest(HistoryCase):
             self.assertIn(1, v.step())
 
     def test_no_weights_are_set_until_the_first_pass_over_old_commitments_is_done(self):
-        for i in range(DEPTH):
-            self.again(2, "mallory", JUNK, block=1 + i)
+        self.miner(2, "mallory", JUNK, block=1)
+        for i in range(1, 6):
+            self.again(2, "mallory", JUNK, block=1 + i)       # all served, and each has to be judged
         self.miner(1, "alice", COPY, block=30)
         self.chain.block = 200
-        for _ in range(DEPTH - 1):
-            self.assertEqual(self.fresh().step(), {})          # also across restarts
-            self.assertIsNone(self.chain.weights)
-        self.assertIn(1, self.fresh().step())
+        with slow_judging():
+            for _ in range(5):
+                self.assertEqual(self.fresh().step(), {})          # also across restarts
+                self.assertIsNone(self.chain.weights)
+            self.assertIn(1, self.fresh().step())
         self.assertIn(1, self.chain.weights)
 
     def test_new_commitments_cannot_keep_a_new_validator_waiting(self):
@@ -159,8 +177,9 @@ class PayTest(HistoryCase):
         self.again(1, "alice", COPY, block=210)
         self.miner(2, "bob", COPY, block=215)
         self.chain.block = 300
-        self.assertEqual(v.step(), {0: 1.0})                   # alice's turn went to her older commitment
-        w = v.step()
+        with slow_judging():
+            self.assertEqual(v.step(), {0: 1.0})               # alice's turn went to her older commitment
+            w = v.step()
         self.assertIn(1, w)
         self.assertNotIn(2, w)
 
@@ -172,7 +191,7 @@ class PayTest(HistoryCase):
         shown, self.chain.commits = self.chain.commits, []
         self.assertEqual(v.step(), {0: 1.0})
         self.chain.commits = shown
-        v._judge = lambda *a: self.fail("judged twice")
+        v._ask = lambda *a: self.fail("judged twice")
         self.assertEqual(v.step(), w)
 
     def test_a_restart_does_not_start_the_catching_up_over(self):
@@ -206,7 +225,27 @@ class PayTest(HistoryCase):
         self.chain.block = 10 + 7200 * 5 + 1
         self.assertEqual(self.rounds(self.fresh()), {0: 1.0})
 
-    def test_only_the_latest_commitments_count_and_every_validator_agrees(self):
+    def test_a_busy_finder_keeps_its_finding_and_the_copy_that_waits_gets_nothing(self):
+        self.miner(1, "alice", COPY, block=10)
+        self.miner(2, "bob", COPY, block=25)
+        for i in range(8):
+            self.again(1, "alice", JUNK, block=60 + i)
+        self.chain.block = 200
+        w = self.rounds(self.fresh())
+        self.assertIn(1, w)
+        self.assertNotIn(2, w)
+
+    def test_a_copy_never_earns_however_late_it_comes(self):
+        """The finding's own pay has long ended, and its finder has moved on to other attacks."""
+        self.miner(1, "alice", COPY, block=10)
+        for i in range(8):
+            self.again(1, "alice", JUNK, block=30 + i)
+        for windows in (1, 2, 3):
+            self.miner(2, "bob", COPY, block=10 + windows * WINDOW - 5)
+            self.chain.block = 10 + windows * WINDOW + 200
+            self.assertEqual(self.rounds(self.fresh(f"v{windows}")), {0: 1.0}, windows)
+
+    def test_only_so_many_commitments_count_and_every_validator_agrees(self):
         self.miner(1, "alice", COPY, block=10)
         self.chain.block = 200
         early = self.fresh("early")
@@ -214,9 +253,59 @@ class PayTest(HistoryCase):
         for i in range(DEPTH - 1):
             self.again(1, "alice", JUNK, block=20 + i)
         self.assertIn(1, self.rounds(early))
-        self.again(1, "alice", JUNK, block=60)
+        self.again(1, "alice", JUNK, block=100)
         self.assertEqual(self.rounds(early), {0: 1.0})
-        self.assertEqual(self.rounds(self.fresh(), DEPTH + 1), {0: 1.0})
+        self.assertEqual(self.rounds(self.fresh()), {0: 1.0})
+
+    def test_a_turn_is_measured_in_time_so_many_worthless_specs_cost_no_more_rounds(self):
+        self.miner(2, "mallory", JUNK, block=1)
+        for i in range(1, 6):
+            self.again(2, "mallory", JUNK, block=1 + i)
+        self.miner(1, "alice", COPY, block=30)
+        self.chain.block = 200
+        self.assertIn(1, self.fresh().step())
+
+    def test_judging_that_takes_long_does_not_count_the_rest_as_tried(self):
+        self.miner(1, "alice", JUNK, block=10)
+        self.again(1, "alice", COPY, block=20)
+        self.miner(2, "bob", COPY, block=30)
+        with slow_judging():
+            v = self.fresh()
+            self.assertEqual(v.step(), {})
+            self.assertEqual(v.tried, {})
+            w = v.step()
+        self.assertIn(1, w)
+        self.assertNotIn(2, w)
+
+    def test_a_silent_hotkey_costs_one_turn_whatever_it_committed(self):
+        for i in range(DEPTH):
+            self.again(2, "mallory", COPY, block=1 + i)
+        self.chain.urls[2] = "http://127.0.0.1:9"        # nothing listens there
+        self.miner(1, "alice", COPY, block=10)
+        self.chain.block = 200
+        self.assertGreater(self.fresh().step().get(1, 0), 0)
+
+    def test_a_spec_a_miner_lost_does_not_delay_the_others_it_still_has(self):
+        lost = parse_commit(self.miner(1, "alice", JUNK, block=5))
+        self.again(1, "alice", COPY, block=10)
+        (Path(self.dir.name) / "alice" / f"{lost}.json").unlink()
+        self.miner(2, "bob", COPY, block=20)
+        w = self.fresh().step()
+        self.assertIn(1, w)
+        self.assertNotIn(2, w)
+
+    def test_a_node_error_does_not_count_as_a_try(self):
+        self.miner(1, "alice", COPY, block=10)
+        v, good = self.fresh(), self.chain.block_hash
+
+        def down(n):
+            raise ConnectionError("node")
+        self.chain.block_hash = down
+        with self.assertRaises(ConnectionError):
+            v.step()
+        self.assertEqual((v.tried, v.last), ({}, {}))
+        self.chain.block_hash = good
+        self.assertIn(1, v.step())
 
     def test_commitments_of_another_kind_are_skipped_not_fatal(self):
         self.miner(1, "alice", COPY, block=10)
@@ -229,7 +318,7 @@ class PayTest(HistoryCase):
         self.again(1, "alice", RING, block=60)
         w = self.rounds(self.fresh())
         again = self.fresh()
-        again._judge = lambda *a: self.fail("judged twice")
+        again._ask = lambda *a: self.fail("judged twice")
         self.chain.commitment = lambda *a: self.fail("read twice")
         self.assertEqual(again.step(), w)
 

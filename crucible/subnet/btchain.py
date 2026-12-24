@@ -83,9 +83,12 @@ class BittensorChain:
         """The weights a validator has on chain now, as shares of 1."""
         return self.sub.weights.weights(self.netuid).get(uid, {})
 
-    def hides_weights(self) -> bool:
-        """Whether the subnet uses commit-reveal, so a validator's newest weights show only after a while."""
-        return bool(self.sub.subnets.commit_reveal_enabled(self.netuid))
+    def weights_lag(self) -> int:
+        """How many blocks a validator's weights may stay hidden (commit-reveal), one epoch to spare; 0 when they show at once."""
+        if not self.sub.subnets.commit_reveal_enabled(self.netuid):
+            return 0
+        period, tempo = (int(self.sub.query(item, [self.netuid])) for item in (self.store.RevealPeriodEpochs, self.store.Tempo))
+        return (period + 2) * (tempo + 1)
 
     def set_weights(self, w: dict[int, float]) -> None:
         self.sub.execute(self.bt.SetWeights(netuid=self.netuid, uids=list(w), weights=list(w.values())),

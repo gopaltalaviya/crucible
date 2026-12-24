@@ -1,0 +1,51 @@
+# A guide for judges
+
+Crucible is a subnet that pays miners to find attacks on incentive mechanisms. Each part below gives the claim, how to check it, and its limit.
+No wallet, chain or key is needed unless a line says so.
+
+```sh
+git clone https://github.com/gopaltalaviya/crucible && cd crucible && pip install -e .
+crucible subnet selfaudit                                   # 18 attacks on our own reward rules
+crucible audit examples/weak_subnet/scoring.py:score        # every built-in attack on one scoring function
+crucible serve                                              # then open "Judge an attack"
+```
+
+## Incentive design
+
+| Claim | Check it | Limit |
+|---|---|---|
+| Only attacks that reproduce are paid | "Judge an attack": the copier is a finding on `weak` and contained on `hardened` | Reproduced in a simulation of the consensus, not on a live subnet |
+| Copying a finding pays nothing, also after the finder commits other attacks or leaves | `crucible subnet selfaudit` | A finder that is offline when first asked is not credited until it answers |
+| Splitting a finding over hotkeys or steps pays the same as once | `crucible subnet selfaudit` | Two holes that pay the same attacker kind on one target count as one |
+| Luck does not pay | Ten fixed seeds set the severity and five from a later block must agree: `crucible/subnet/verify.py` | The ten are public, so tuning gains a little; an improvement must be over 20% |
+| Nothing found, nothing paid | `crucible subnet selfaudit`: junk burns everything | |
+
+The rules in full, and every known limit: [README, "The red-team subnet"](../README.md#the-red-team-subnet).
+
+## Technical execution
+
+| Claim | Check it | Limit |
+|---|---|---|
+| The whole subnet runs on a chain: commit, serve, judge, set weights | [Recorded results](../README.md#on-a-local-chain-with-a-validator-that-lies); the command below them repeats the run (needs Docker and Linux or WSL) | A local development chain |
+| A lying validator with 45% of the stake earns nothing and is caught | Same results | A majority would decide the consensus |
+| Anyone can replay a validator's work | `crucible subnet check` | What only the validator saw is reported as unproven, never as ok |
+| The consensus model matches the chain | [On a real chain](../README.md#on-a-real-chain): within 0.01% on the weak example | Measured on a local chain |
+| The numbers in the README are real | `python -m unittest tests.test_readme` recomputes the command output it quotes | Chain results are recorded |
+
+## Use and market fit
+
+- Any team can test its own scoring function in one command, before it registers a subnet: [the audit](../README.md#audit-a-scoring-function-in-one-command).
+- The same check runs on every change as a [GitHub Action](../README.md#in-ci).
+- Limit: the default targets are four teaching examples. Outside targets are read by a person first, because every validator runs them.
+
+## Fit with Bittensor
+
+- Finding a hole is open-ended search and checking one is a replay: hard to find, easy to verify.
+- Attacks can use miners and validators together, stake and bonds, under classic Yuma and Yuma 3. `examples/subnet_specs/ranked-colluder.json` is one:
+  junk alone is contained on `ranked`, and with a colluding validator it is paid.
+
+## Scale
+
+- Searching is done by miners, off chain. A validator replays one spec per commitment, at most four groups, on fifteen seeds.
+- At most 32 commitments per hotkey count, hotkeys take turns, eight per round, and each turn has a deadline and a size cap, so the work per round is bounded.
+- Limit: agreement among many validators has not been tested on a live network.

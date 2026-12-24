@@ -12,8 +12,8 @@ PROTOCOL = 1
 PREFIX = f"crucible:{PROTOCOL}:"
 HASH_RE = re.compile(r"[0-9a-f]{64}")
 DELAY = 10          # seeds come from the hash of block commit_block + DELAY, unknown when the miner commits
-RULES = 2           # raise when judging or pay changes: findings and evidence from other rules do not count
-DEPTH = 6           # a hotkey's latest commitments that count, the one the chain shows now included
+RULES = 3           # raise when judging or pay changes: findings and evidence from other rules do not count
+DEPTH = 32          # a hotkey's latest commitments that count, the one the chain shows now included
 MAX_REPLY = 32_768  # bytes a validator reads from a miner, at most
 
 
@@ -33,7 +33,8 @@ def parse_commit(text: str) -> str:
 
 def history(block: int, text: str, before: Callable[[int], tuple[int, str] | None]) -> Iterator[tuple[int, str]]:
     """The hotkey's latest commitments as (block, hash), newest first, at most DEPTH, each read only when asked for. `before(b)` is what the chain
-    showed just before block b. Commitments of another kind take a place too, but are left out."""
+    showed just before block b. Commitments of another kind take a place too, but are left out. Age does not matter: a finding
+    that is no longer paid still has to show that a copy of it came later."""
     at: tuple[int, str] | None = (block, text)
     for left in range(DEPTH, 0, -1):
         if at is None:

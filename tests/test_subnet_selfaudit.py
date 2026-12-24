@@ -150,7 +150,6 @@ class PayTest(NodeCase):
         self.miner(2, "alice", COPY, block=150)
         self.miner(1, "mallory", COPY, block=200)     # the chain now shows only this one
         self.chain.block = 300
-        self.assertEqual(late.step(), {})             # still catching up: sets nothing
         self.assertEqual(early.step(), late.step())
         self.assertGreater(self.chain.weights.get(1, 0), 0)     # both know who was first
         self.assertNotIn(2, self.chain.weights)
@@ -158,7 +157,7 @@ class PayTest(NodeCase):
     def test_recommitting_does_not_jump_the_queue(self):
         v = self.validator()
         order = []
-        v._judge = lambda uid, hotkey, block, digest: order.append(hotkey)
+        v._ask = lambda name, uid, hotkey, digest, left: order.append(hotkey)
         self.miner(1, "alice", COPY, block=10, serve=False)
         crowd = [f"s{i}" for i in range(BUDGET)]
         for turn in range(4):

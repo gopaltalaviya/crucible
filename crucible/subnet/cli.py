@@ -106,7 +106,7 @@ def cmd_check(args) -> int:
     chain = BittensorChain(args.network, args.netuid)
     row = chain.weights_of(args.validator) if args.validator is not None else None
     return report(check(chain, _targets(args.target), evidence, cap=args.cap, burn_uid=args.burn_uid, on_chain=row,
-                        may_lag=row is not None and chain.hides_weights(), allow_private=args.allow_private))
+                        lag=chain.weights_lag() if row is not None else 0, allow_private=args.allow_private))
 
 
 def cmd_selfaudit(args) -> int:

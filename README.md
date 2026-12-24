@@ -2,6 +2,8 @@
 
 **Attack your subnet's incentive mechanism before the miners do.**
 
+Judging this project? [docs/JUDGING.md](docs/JUDGING.md) lists each claim, how to check it, and its limit.
+
 Crucible is an adversarial test bench for Bittensor subnet incentive mechanisms. You plug in your
 validator scoring function, add a population of honest and cheating miners and validators, and Crucible
 runs it through a reference model of Yuma Consensus epoch by epoch. Then it tells you who got paid, and
@@ -499,7 +501,8 @@ How a commitment is judged:
   Pay is recomputed every round, in block order, from the chain's own history, and a finding waits until
   every older commitment has had one try.
 - **A second finding keeps the first.** The chain shows one commitment per hotkey, and validators
-  read what each one replaced from the state of the block before it. A hotkey's latest six count. Older blocks may
+  read what each one replaced from the state of the block before it. A hotkey's latest 32 count, however old, so a
+  copy does not earn even after the finding's own pay has ended. Older blocks may
   need an archive node: the SDK uses the public ones by itself on mainnet. A validator that cannot read the history
   sets no weights until it can, and a new one sets none until it has tried every commitment it found. A restarted miner
   that cannot read its own history serves only its newest spec. Keep serving the older specs.
@@ -507,8 +510,9 @@ How a commitment is judged:
   subnet pays nobody.
 - **Hostile miners expected.** Specs are bounded before anything runs. Fetches have one total deadline, no
   redirects, a size cap and public addresses only. Only the committed spec settles a commitment;
-  any other reply is asked for again. Hotkeys take turns
-  to be judged, so silence or constant recommits cannot hold up the others.
+  any other reply is asked for again. Hotkeys take turns to be judged, eight per round, and a turn has a time limit
+  however many commitments it covers. So silence, constant recommits or piles of worthless specs delay the others by a few rounds:
+  32 silent hotkeys held a new finding back until the fifth round, and 8 hotkeys that each served 32 worthless specs until the second.
 
 ### Check a validator
 
@@ -522,7 +526,11 @@ crucible subnet check crucible-validator.evidence.json --netuid <n>    # add --v
 The commitments, their order and the seeds are read from the chain, every spec is replayed, and the weights are worked
 out again with your cap and burn uid, not the validator's. The exit code is 1 when something is wrong: moved weight,
 invented or changed findings, a swapped spec, other rules, or evidence older than four hours. It is 3 when something is
-unproven. Only the validator saw whether a miner answered it, so a miner it calls silent, or has not judged yet, is always
+unproven. On a subnet that hides weights for a while (commit-reveal), the chain may still show an older round. The evidence lists the weights
+the validator set before. Weights on chain that are not in that list are wrong. Those that are in it stay unproven until the newest ones show, and
+`check` says when the rules would have given something else for that block. The list is the validator's own word, so one that is unproven
+at every check deserves a question.
+Only the validator saw whether a miner answered it, so a miner it calls silent, or has not judged yet, is always
 listed as unproven, with whether that miner answers now. So is a commitment of a hotkey that left, when the validator does not
 know its spec.
 
@@ -533,28 +541,34 @@ is silent here or has left. Each spec is checked against the hash on chain and j
 
 `tests/test_subnet_live.py` runs the whole subnet on a local development chain: miners commit and serve their specs, and validators
 read them, judge them and set weights, all through the chain. The finder and the copier commit the same attack, the finder
-first. Two validators with 40% of the stake each are honest; a third with 20% puts all its weight on the copier.
+first. Two validators with equal stake are honest; a third puts all its weight on the copier. One run each:
 
-| Recorded on 23 December 2026 | Classic Yuma | Yuma 3 |
-|---|---|---|
-| Finder's share of miner pay | 48.3% | 48.3% |
-| Sybil ring's share (another finding) | 51.7% | 51.7% |
-| Copier's share | 0% | 0% |
-| Lying validator's dividends | 0 | 0 |
+| Recorded in December 2026 | Classic Yuma | Yuma 3 | Classic Yuma, weights hidden | Classic Yuma, a bigger liar |
+|---|---|---|---|---|
+| The liar's share of validator stake | about 20% at the start | about 20% at the start | about 20% at the start, 15% at the end | 45% going into each measured epoch |
+| Finder's share of miner pay | 48.3% | 48.3% | 48.3% | 48.3% |
+| Sybil ring's share (another finding) | 51.7% | 51.7% | 51.7% | 51.7% |
+| Copier's share | 0% | 0% | 0% | 0% |
+| Lying validator's dividends | 0 | 0 | 0 | 0 |
 
-The rules agree here because only the two honest validators, with equal stake, hold bonds in anyone who is paid. `check` passes both honest
-validators and reports the third, whether it publishes its false weights or the honest ones. A liar with more than half of the stake
-would decide the consensus; `check` can then show the lie, but not stop it.
+The liar's share shrinks during a run, because the honest validators' dividends are added to their stake. For the last column those were sold
+before each measured epoch and the share was read from the chain; the starting shares in the others were not read back. The figures are the same in every column because only the two honest validators, with equal stake, hold bonds in
+anyone who is paid. "Weights hidden" is commit-reveal, for one epoch. `check` passes both honest validators and reports the third, whether it
+publishes its false weights or the honest ones. A liar with more than half of the stake would decide the consensus; `check` can then show the
+lie, but not stop it.
 
 ```sh
 # with the local chain from above running, on Linux or WSL
 CRUCIBLE_CHAIN=ws://127.0.0.1:9944 CRUCIBLE_MINER_IP=<an address of this machine> python -m unittest tests.test_subnet_live
 ```
 
+`CRUCIBLE_YUMA=3`, `CRUCIBLE_REVEAL=1` and `CRUCIBLE_LIAR=45` select the other columns. Run the hidden one right after starting the chain: in our
+runs the local image stopped fetching the public randomness that opens hidden weights after about two and a half minutes.
+
 ### The mechanism, attacked
 
 ```sh
-crucible subnet selfaudit    # 17 attacks on the reward rules, through the real validator
+crucible subnet selfaudit    # 18 attacks on the reward rules, through the real validator
 ```
 
 The reward rules are a scoring mechanism too, so they get the same treatment. Each row is a test in
@@ -574,6 +588,7 @@ miners served over HTTP and a stand-in for the chain.
 | Commit and never answer, to use up the validator's rounds | The honest finder is still paid | `selfaudit` |
 | Recommit between two validators' rounds, to make them disagree | Both set the same weights | whole loop |
 | Wait behind a finder until it commits something else | Not paid | `selfaudit` |
+| Wait until the finder has made eight more commitments | Not paid | `selfaudit` |
 | Wait until the finder loses its place on the subnet | Not paid by a validator that has the finder's spec, its own or a peer's | `selfaudit` |
 | Copy a finding and hope for a validator that has just joined | Not paid while it catches up | `selfaudit` |
 | Commit junk and serve a real attack in its place | Not paid | `selfaudit` |
@@ -589,9 +604,10 @@ Known limits:
 - A validator that joined after a finder left the subnet, and has no peer's evidence, may pay a copy. `check` lists it.
 - An attack that needs no help takes over everything below its severity from one that does, even when it is far weaker, and
   later attacks that need help no longer count on that key.
-- A finding with six newer commitments from the same hotkey no longer counts: the next commit on it is the first, and
-  its finder can start a new period that way.
 - A finding earns for about five days from its commit block. After that it pays nobody while it still counts.
+- A finder that commits 32 more times pushes its own finding out. The key is then open: a waiting copy can be paid for it.
+- Many registered hotkeys can still delay a new finding, by one round for every eight of them. So can specs that take long to
+  judge: five of about eight seconds each, from one hotkey, held a finder back until the third round.
 - A finder that is offline when a validator first asks is not credited there until it answers, and a copy may be paid
   in the meantime.
 - Two different holes in one target that pay the same attacker kind count as one finding.

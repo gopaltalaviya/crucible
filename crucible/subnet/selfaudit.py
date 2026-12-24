@@ -200,6 +200,15 @@ def wait_behind_the_finder(s: Scene) -> tuple[float, float]:
     return s.pay(OTHER, rounds=2), 0
 
 
+def wait_for_a_busy_finder(s: Scene) -> tuple[float, float]:
+    """The finder commits so much after its finding that only the copy would be left in a short memory."""
+    s.miner(FINDER, COPY, 10)
+    s.miner(OTHER, COPY, 20)
+    for i in range(8):
+        s.miner(FINDER, [{"name": "a", "kind": "junk"}], 30 + i, serve=i == 0)
+    return s.pay(OTHER, rounds=3), 0
+
+
 def fool_a_new_validator(s: Scene) -> tuple[float, float]:
     crowd, s.may_wait = 2 * BUDGET, True
     for i in range(crowd):
@@ -247,6 +256,7 @@ ATTACKS: list[tuple[str, str, Callable[[Scene], tuple[float, float]]]] = [
     ("Split one finding across five hotkeys", "weak", split_over_hotkeys),
     ("Sell an attack in two steps", "guarded", sell_in_steps),
     ("Wait until the finder commits something else", "weak", wait_behind_the_finder),
+    ("Wait until the finder has committed eight more", "weak", wait_for_a_busy_finder),
     ("Wait until the finder loses its place", "weak", outlast_the_finder),
     ("The same, with a new validator that has a peer", "weak", outlast_the_finder_and_find_a_new_validator),
     ("Reach a validator that has just joined", "weak", fool_a_new_validator),

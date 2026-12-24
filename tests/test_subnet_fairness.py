@@ -257,8 +257,78 @@ class CheckTrustsNobodyTest(NodeCase):
 
     def test_other_weights_on_chain_are_a_problem_unless_they_may_be_older(self):
         self.assertIn("problem", self.levels(self.evidence, on_chain={2: 1.0}))
-        self.assertIn("unproven", self.levels(self.evidence, on_chain={2: 1.0}, may_lag=True))
+        e = {**self.evidence, "rounds": [[40, {"2": 1.0}], *self.evidence["rounds"]]}
+        self.assertNotIn("problem", self.levels(e, on_chain={2: 1.0}, lag=50))
+        self.assertIn("unproven", self.levels(e, on_chain={2: 1.0}, lag=50))
         self.assertIn("unproven", self.levels(self.evidence))        # not compared at all
+
+    def test_hidden_weights_must_be_ones_the_validator_listed(self):
+        now = self.chain.block
+        listed = [[now - 90, {"1": 1.0}], [now - 60, {"3": 1.0}], *self.evidence["rounds"]]
+        e = {**self.evidence, "rounds": listed}
+
+        def said(on_chain, evidence=e, lag=50):
+            [row] = [r for r in check(self.chain, {self.t.id: self.t}, evidence, cap=5.0, burn_uid=0, allow_private=True,
+                                      on_chain=on_chain, lag=lag) if r.text.startswith("weights on chain")]
+            return row.level
+        self.assertEqual(said(self.chain.weights), "ok")
+        self.assertEqual(said({3: 1.0}), "unproven")            # still in force 50 blocks ago
+        self.assertEqual(said({1: 1.0}), "problem")             # replaced before that
+        self.assertEqual(said({2: 1.0}), "problem")             # never set by the rules
+        self.assertEqual(said({}), "unproven")                  # nothing revealed yet
+        self.assertEqual(said({2: 1.0}, self.evidence), "unproven")      # a new validator: its list is too short to tell
+
+    def test_the_list_of_weights_must_be_there_and_end_with_the_published_ones(self):
+        good = self.evidence["rounds"]
+        for bad in (None, [], [[1]], "x", [[5, {"0": 1.0}]], [*good, [99, {"2": 1.0}]], [good[-1], good[-1]], [[10**9, good[-1][1]]]):
+            self.assertIn("problem", self.levels({**self.evidence, "rounds": bad}), bad)
+
+    def test_the_list_grows_only_when_the_weights_change_and_survives_a_restart(self):
+        v = self.validator()
+        v.step()
+        self.assertEqual(len(v.rounds), 1)
+        self.miner(3, "carol", [{"name": "r", "kind": "sybil", "count": 3}], block=30)
+        self.chain.block += 1
+        v.step()
+        self.assertEqual([r[1] for r in self.validator().rounds][-1], {str(u): w for u, w in self.chain.weights.items()})
+        self.assertEqual(len(v.rounds), 2)
+
+    def test_two_rounds_at_one_block_are_no_fault(self):
+        """After a quick restart, or while the chain finalizes nothing."""
+        v = self.validator()
+        self.chain.urls[3], self.chain.urls[1] = self.chain.urls[1], "http://127.0.0.1:9"
+        v.settled.clear()
+        v.rounds.clear()
+        v.step()
+        self.chain.urls[1] = self.chain.urls[3]
+        v.step()
+        e = json.loads(v.evidence.read_text(encoding="utf-8"))
+        self.assertEqual(self.levels(e, on_chain=self.chain.weights), {"ok"})
+
+    def test_weights_the_chain_refused_are_not_listed(self):
+        v, take = self.validator(), self.chain.set_weights
+        v.step()
+        before = list(v.rounds)
+        self.miner(3, "carol", [{"name": "r", "kind": "sybil", "count": 3}], block=30)
+        self.chain.block += 1
+
+        def refuse(w):
+            raise ConnectionError("rate limit")
+        self.chain.set_weights = refuse
+        with self.assertRaises(ConnectionError):
+            v.step()
+        self.assertEqual(self.validator().rounds, before)
+        self.chain.set_weights = take
+        self.chain.block += 500
+        v.step()
+        self.assertEqual([at for at, _ in self.validator().rounds][-1], self.chain.block)
+
+    def test_a_listed_round_that_the_rules_do_not_give_is_named(self):
+        e = {**self.evidence, "rounds": [[90, {"2": 1.0}], *self.evidence["rounds"]]}
+        rows = check(self.chain, {self.t.id: self.t}, e, cap=5.0, burn_uid=0, allow_private=True, on_chain={2: 1.0}, lag=50)
+        [row] = [r for r in rows if r.text.startswith("weights on chain")]
+        self.assertEqual(row.level, "unproven")
+        self.assertIn("the rules give", row.text)
 
     def test_old_evidence_is_a_problem(self):
         self.chain.block += 5000

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
@@ -59,6 +60,38 @@ def _shape(e) -> str | None:
     return None
 
 
+def _listed(e: dict) -> list[tuple[int, dict[int, float]]] | None:
+    """The validator's own list of the weights it set, oldest first, or None when it is broken or does not end with those it published."""
+    try:
+        rounds = [(int(at), {int(u): float(w) for u, w in row.items()}) for at, row in e["rounds"]]
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    blocks = [at for at, _ in rounds]
+    good = rounds and blocks == sorted(set(blocks)) and blocks[-1] <= e["block"] and _same(
+        rounds[-1][1], {int(u): float(w) for u, w in e["weights"].items()}, CLOSE)
+    return rounds if good else None
+
+
+def _hidden(rounds: list[tuple[int, dict[int, float]]], on_chain: dict[int, float], since: int, rules: Callable[[int], dict[int, float]]) -> Row:
+    """What to make of other weights on chain, on a subnet that hides them for a while. An honest validator's row is one it
+    set itself and that was still in force at block `since`, the oldest that may be showing. The list is the validator's own
+    word, so a row on it is never called ok."""
+    if not on_chain:
+        return Row("unproven", "weights on chain: none shown yet. This subnet hides weights for a while: check again later")
+    for i, (at, row) in enumerate(rounds):
+        until = rounds[i + 1][0] if i + 1 < len(rounds) else None
+        if (until is None or until >= since) and _same(row, on_chain, CLOSE_ON_CHAIN):
+            then = rules(at)
+            agree = "the rules give the same for that block" if _same(then, on_chain, CLOSE_ON_CHAIN) else (
+                f"with all it knows now, the rules give {then} for that block, so ask the validator why")
+            return Row("unproven", f"weights on chain: {on_chain}, which the validator lists for block {at}; {agree}. "
+                                   "This subnet hides weights for a while: check again later")
+    if rounds[0][0] > since:
+        return Row("unproven", f"weights on chain: {on_chain}, and the validator's list starts at block {rounds[0][0]}, too late to compare: "
+                               "check again later")
+    return Row("problem", f"weights on chain: {on_chain}, which the validator never listed")
+
+
 def _open(chain, targets: dict[str, Target], uid: int, hotkey: str, digest: str, allow_private: bool) -> dict | None:
     """The committed spec, when the miner hands it over now."""
     try:
@@ -70,8 +103,8 @@ def _open(chain, targets: dict[str, Target], uid: int, hotkey: str, digest: str,
 
 
 def check(chain, targets: dict[str, Target], evidence, *, cap: float, burn_uid: int, on_chain: dict[int, float] | None = None,
-          may_lag: bool = False, allow_private: bool = False, max_age: int = MAX_AGE) -> list[Row]:
-    """`on_chain` is the validator's row on chain; `may_lag` says that commit-reveal may still show an older one."""
+          lag: int = 0, allow_private: bool = False, max_age: int = MAX_AGE) -> list[Row]:
+    """`on_chain` is the validator's row on chain; `lag` is how many blocks commit-reveal may keep a newer one hidden."""
     wrong = _shape(evidence)
     if wrong:
         return [Row("problem", wrong)]
@@ -87,6 +120,9 @@ def check(chain, targets: dict[str, Target], evidence, *, cap: float, burn_uid: 
                         "the evidence is from a block that does not exist yet"))
         if age < 0:
             return rows
+    listed = _listed(evidence)
+    if listed is None:
+        rows.append(Row("problem", "the list of weights this validator set is missing, broken, or does not end with the published ones"))
     names: dict[str, tuple[int | None, str, int]] = {}
     shown = set()
     for uid, hotkey, block, text in chain.commitments(now):
@@ -145,8 +181,11 @@ def check(chain, targets: dict[str, Target], evidence, *, cap: float, burn_uid: 
     elif _same(expected, on_chain, CLOSE_ON_CHAIN):
         rows.append(Row("ok", "weights on chain: the same"))
     else:
-        rows.append(Row("unproven" if may_lag else "problem", f"weights on chain: {on_chain}, the rules give {expected}" + (
-            ". This subnet hides weights for a while, so the chain may show an older round: check again later" if may_lag else "")))
+        def rules(at: int) -> dict[int, float]:
+            then = {name: v for name, v in names.items() if v[2] + DELAY <= at}
+            return payout(then, settled, then.keys() - settled.keys(), at, cap, burn_uid)[0]
+        rows.append(_hidden(listed, on_chain, chain.current_block() - lag, rules) if lag and listed else
+                    Row("problem", f"weights on chain: {on_chain}, the rules give {expected}"))
     return rows
 
 
