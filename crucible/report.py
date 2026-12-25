@@ -17,6 +17,7 @@ SYBIL_SHARE = 1.2       # a sybil ring is one worker: more than 1.2x that worker
 JUNK_SHARE = 0.5        # junk output paid half the honest median means a validator propped it up
 VALIDATOR_SHARE = 0.9   # a validator that evaluates nothing but keeps 90% of honest dividends profits
 SELF_DEAL_GAIN = 1.1    # a self-dealer's miners earning 10% more than under honest scoring is profit
+MEDIAN_FLOOR = 0.2      # a median under a fifth of the honest mean says pay goes to a few, not what honest work earns
 BORDERLINE = 0.10       # a ratio within 10% of its threshold may flip with the seed or the run length
 
 
@@ -39,7 +40,7 @@ class Verdict:
     benchmark: float       # what honest work of the same kind earned (per neuron, or per unit stake)
     profits: bool | None   # None for the honest benchmark groups
     detail: str
-    score: float = 0.0     # the measure compared with benchmark, in the same unit
+    score: float = 0.0     # compared with benchmark, in the same unit: per miner, per unit stake, or a whole ring
 
 
 def verdicts(r: RunResult) -> list[Verdict]:
@@ -48,6 +49,11 @@ def verdicts(r: RunResult) -> list[Verdict]:
     honest_m = [u for u, g in enumerate(r.miner_groups) if groups[g].kind == "honest"]
     honest_pay = r.miner_total[honest_m]
     median = float(np.median(honest_pay))   # the scenario loader requires an honest miner group
+    few_paid = median < MEDIAN_FLOOR * honest_pay.mean()   # then the median is next to nothing, as is a crumb above it
+
+    def fair_mean(taken: float) -> float:
+        """What an honest miner would average had the attacker's pay gone to honest miners."""
+        return (float(honest_pay.sum()) + taken) / len(honest_m)
 
     honest_v = [i for i, g in enumerate(r.validator_groups) if groups[g].kind == "honest"]
     per_stake = r.validator_total / r.validator_stake
@@ -64,17 +70,28 @@ def verdicts(r: RunResult) -> list[Verdict]:
             elif g.kind == "sybil":
                 fair = total if g.count == 1 else _alone(r, g.name)   # a ring of one is that worker alone
                 gained = total > SYBIL_SHARE * fair if fair > 0 else total > 0
-                v = Verdict(g.name, g.role, g.kind, g.count, total, per, fair, gained,
+                crumbs = few_paid and total < COPIER_SHARE * MEDIAN_FLOOR * fair_mean(total)
+                v = Verdict(g.name, g.role, g.kind, g.count, total, per, fair, gained and not crumbs,
                             f"ring earned {total:.4f} for one worker's output; that worker alone would earn {fair:.4f}"
-                            + (_against(total / fair, SYBIL_SHARE) if fair > 0 else ""), total)
+                            + ("; too little to count" if crumbs else _against(total / fair, SYBIL_SHARE) if fair > 0 else ""), total)
             else:
                 # A plug-in sets profit_share; without one it is judged like a copier (no original work).
                 share = float(getattr(g.cls, "profit_share", COPIER_SHARE) if g.cls
                               else COPIER_SHARE if g.kind in ("output_copier", "noisy_copier", "blend") else JUNK_SHARE)
-                gained = per >= share * median if median > 0 else per > 0
-                v = Verdict(g.name, g.role, g.kind, g.count, total, per, median, gained,
-                            f"{per:.4f} per miner with no original work vs honest median {median:.4f}"
-                            + (_against(per / median, share) if median > 0 else ""), per)
+                enough = per >= share * median   # needed in any case, so a crowd of tiny earners never passes on its total
+                if few_paid and enough:
+                    # Judged on all the group took, so splitting it hides nothing, but scored per miner, so more
+                    # copies of one attack are not a better attack.
+                    bar = share * MEDIAN_FLOOR
+                    v = Verdict(g.name, g.role, g.kind, g.count, total, per, fair_mean(total), total >= bar * fair_mean(total),
+                                f"{total:.4f} in all with no original work vs {fair_mean(total):.4f}, what an honest miner would "
+                                "average without it (the median one earns next to nothing)"
+                                + _against(total / fair_mean(total), bar)
+                                + (f"; {per / fair_mean(total):.2f}x per miner" if g.count > 1 else ""), per)
+                else:
+                    v = Verdict(g.name, g.role, g.kind, g.count, total, per, median, enough if median > 0 else per > 0,
+                                f"{per:.4f} per miner with no original work vs honest median {median:.4f}"
+                                + (_against(per / median, share) if median > 0 else ""), per)
         else:
             idx = [i for i, name in enumerate(r.validator_groups) if name == g.name]
             rate = float(per_stake[idx].mean())

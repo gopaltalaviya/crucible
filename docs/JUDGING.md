@@ -38,7 +38,7 @@ The rules in full, and every known limit: [README, "The red-team subnet"](../REA
 - One number for a rule, the validator stake it takes to break it, and a before-and-after check of a fix:
   [price to break](../README.md#price-to-break) and [did the fix work](../README.md#did-the-fix-work).
 - The same check runs on every change as a [GitHub Action](../README.md#in-ci).
-- Limit: the default targets are four teaching examples. Outside targets are read by a person first, because every validator runs them.
+- Limit: the default targets are five teaching examples. Outside targets are read by a person first, because every validator runs them.
 
 ## Fit with Bittensor
 

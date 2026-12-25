@@ -88,7 +88,7 @@ if __name__ == "__main__":
 class ExampleSpecTest(unittest.TestCase):
     def test_example_specs_match_current_targets(self):
         """The shipped example specs name a target by hash; editing a target must update them."""
-        targets = {name: load_target(ROOT / f"{name}_subnet", name) for name in ("weak", "ranked")}
+        targets = {name: load_target(ROOT / f"{name}_subnet", name) for name in ("weak", "ranked", "winner")}
         files = sorted((ROOT / "subnet_specs").glob("*.json"))
         self.assertGreaterEqual(len(files), 3)
         for f in files:

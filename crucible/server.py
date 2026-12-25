@@ -67,7 +67,7 @@ ONLY_ON = {"run.scoring": "near_copy_subnet"}   # the scoring functions named ab
 SWEEP_PARAM, SWEEP_VALUES = "colluder.stake", (1500, 3000, 4500, 6000, 8000)
 MAX_BODY = 4096
 JUDGE_TARGETS = {"weak_subnet": "weak", "hardened_subnet": "hardened", "guarded_subnet": "guarded",
-                 "ranked_subnet": "ranked"}
+                 "ranked_subnet": "ranked", "winner_subnet": "winner"}
 # The scoring functions the owner tools may run, with the answer size each needs. Never a visitor's own code.
 RULES = {
     "weak": ("examples/weak_subnet/scoring.py:score", 16),
@@ -76,6 +76,9 @@ RULES = {
     "ranked": ("examples/ranked_subnet/scoring.py:score", 36),
     "near_exact": ("examples/near_copy_subnet/scoring.py:score_exact", 16),
     "near_fixed": ("examples/near_copy_subnet/scoring.py:score_near", 16),
+    "edge_none": ("examples/winner_subnet/scoring.py:score_no_edge", 16),
+    "edge_small": ("examples/winner_subnet/scoring.py:score_small_edge", 16),
+    "edge_wide": ("examples/winner_subnet/scoring.py:score_wide_edge", 16),
 }
 COPYING = (0, 10, 20, 30)   # percent of the stake that only copies weights
 JUDGE_MAX_GROUPS = 4   # as on the subnet, so one request stays a few seconds

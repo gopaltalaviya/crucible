@@ -135,7 +135,7 @@ class Commands(unittest.TestCase):
     def test_the_readme_quotes_real_output(self):
         readme = (EX.parent / "README.md").read_text(encoding="utf-8")
         blocks = re.findall(r"```\n\$ python -m crucible ((?:price|fix-check) [^\n]*)\n(.*?)```", readme, re.S)
-        self.assertEqual(len(blocks), 3)
+        self.assertEqual(len(blocks), 5)
         for command, quoted in blocks:
             with self.subTest(command):
                 argv = [str(EX.parent / a) if a.startswith("examples/") else a for a in command.split()]

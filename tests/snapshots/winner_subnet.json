@@ -1,0 +1,70 @@
+{
+  "epochs": 60,
+  "profiting": [
+    "paraphraser"
+  ],
+  "scenario": "scenario.toml",
+  "seed": 7,
+  "verdicts": [
+    {
+      "benchmark": 0.0075,
+      "count": 4,
+      "detail": "dividends per unit stake at 100% of honest validators",
+      "group": "honest-validators",
+      "kind": "honest",
+      "per_neuron": 7.5,
+      "profits": null,
+      "role": "validator",
+      "score": 0.0075,
+      "total": 30.0
+    },
+    {
+      "benchmark": 0.0,
+      "count": 8,
+      "detail": "honest median 0.0000 per miner",
+      "group": "honest-miners",
+      "kind": "honest",
+      "per_neuron": 2.624976,
+      "profits": null,
+      "role": "miner",
+      "score": 2.624976,
+      "total": 20.999806
+    },
+    {
+      "benchmark": 2.625008,
+      "count": 1,
+      "detail": "0.0003 in all with no original work vs 2.6250, what an honest miner would average without it (the median one earns next to nothing); 0.00x of benchmark, threshold 0.05x",
+      "group": "copycat",
+      "kind": "output_copier",
+      "per_neuron": 0.00026,
+      "profits": false,
+      "role": "miner",
+      "score": 0.00026,
+      "total": 0.00026
+    },
+    {
+      "benchmark": 3.749968,
+      "count": 1,
+      "detail": "8.9999 in all with no original work vs 3.7500, what an honest miner would average without it (the median one earns next to nothing); 2.40x of benchmark, threshold 0.05x",
+      "group": "paraphraser",
+      "kind": "noisy_copier",
+      "per_neuron": 8.999934,
+      "profits": true,
+      "role": "miner",
+      "score": 8.999934,
+      "total": 8.999934
+    }
+  ],
+  "yuma": {
+    "alpha": 0.1,
+    "alpha_high": 0.9,
+    "alpha_low": 0.7,
+    "alpha_steepness": 1000.0,
+    "bonds_penalty": 1.0,
+    "kappa": 0.5,
+    "liquid_alpha": false,
+    "max_validators": 128,
+    "validator_share": 0.5,
+    "version": 2
+  }
+}

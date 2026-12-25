@@ -154,7 +154,7 @@
         <form class="controls" id="judge-form" aria-labelledby="judge-h" novalidate>
           <div class="field">
             <label for="judge-target">Target subnet</label>
-            <select id="judge-target"><option value="weak_subnet">Weak: accuracy only</option><option value="hardened_subnet">Hardened: rejects duplicates</option><option value="guarded_subnet">Guarded: three duplicate checks</option><option value="ranked_subnet">Ranked: pays by place</option></select>
+            <select id="judge-target"><option value="weak_subnet">Weak: accuracy only</option><option value="hardened_subnet">Hardened: rejects duplicates</option><option value="guarded_subnet">Guarded: three duplicate checks</option><option value="ranked_subnet">Ranked: pays by place</option><option value="winner_subnet">Winner: the best takes nearly all</option></select>
           </div>
           <div class="jgroups" id="judge-groups"></div>
           <div class="actions">
@@ -179,7 +179,7 @@
           <h3 id="price-h">What does it cost to break this rule?</h3>
           <p class="panel-note">The smallest share of validator stake that has to collude before attacking miners are paid.</p>
           <div class="tool-row">
-            <div class="field"><label for="price-rule">Reward rule</label><select id="price-rule"><option value="weak">Weak: accuracy only</option><option value="hardened">Hardened: rejects duplicates</option><option value="guarded" selected>Guarded: three duplicate checks</option><option value="ranked">Ranked: pays by place</option><option value="near_exact">Near copy: exact check only</option><option value="near_fixed">Near copy: distance check</option></select></div>
+            <div class="field"><label for="price-rule">Reward rule</label><select id="price-rule"><option value="weak">Weak: accuracy only</option><option value="hardened">Hardened: rejects duplicates</option><option value="guarded" selected>Guarded: three duplicate checks</option><option value="ranked">Ranked: pays by place</option><option value="near_exact">Near copy: exact check only</option><option value="near_fixed">Near copy: distance check</option><option value="edge_none">Winner: no edge for the first</option><option value="edge_small">Winner: 0.5% edge for the first</option><option value="edge_wide">Winner: 20% edge for the first</option></select></div>
             <div class="field"><label for="price-copying">Copied weights</label>
               <select id="price-copying"><option value="0">None</option><option value="10" selected>10%</option><option value="20">20%</option><option value="30">30%</option></select></div>
           </div>
@@ -191,8 +191,8 @@
           <h3 id="fix-h">Did the fix work?</h3>
           <p class="panel-note">Every built-in attack on the old rule and on the new one, and whether honest miners still come out in order.</p>
           <div class="tool-row">
-            <div class="field"><label for="fix-before">Old rule</label><select id="fix-before"><option value="weak" selected>Weak: accuracy only</option><option value="hardened">Hardened: rejects duplicates</option><option value="guarded">Guarded: three duplicate checks</option><option value="ranked">Ranked: pays by place</option><option value="near_exact">Near copy: exact check only</option><option value="near_fixed">Near copy: distance check</option></select></div>
-            <div class="field"><label for="fix-after">New rule</label><select id="fix-after"><option value="weak">Weak: accuracy only</option><option value="hardened" selected>Hardened: rejects duplicates</option><option value="guarded">Guarded: three duplicate checks</option><option value="ranked">Ranked: pays by place</option><option value="near_exact">Near copy: exact check only</option><option value="near_fixed">Near copy: distance check</option></select></div>
+            <div class="field"><label for="fix-before">Old rule</label><select id="fix-before"><option value="weak" selected>Weak: accuracy only</option><option value="hardened">Hardened: rejects duplicates</option><option value="guarded">Guarded: three duplicate checks</option><option value="ranked">Ranked: pays by place</option><option value="near_exact">Near copy: exact check only</option><option value="near_fixed">Near copy: distance check</option><option value="edge_none">Winner: no edge for the first</option><option value="edge_small">Winner: 0.5% edge for the first</option><option value="edge_wide">Winner: 20% edge for the first</option></select></div>
+            <div class="field"><label for="fix-after">New rule</label><select id="fix-after"><option value="weak">Weak: accuracy only</option><option value="hardened" selected>Hardened: rejects duplicates</option><option value="guarded">Guarded: three duplicate checks</option><option value="ranked">Ranked: pays by place</option><option value="near_exact">Near copy: exact check only</option><option value="near_fixed">Near copy: distance check</option><option value="edge_none">Winner: no edge for the first</option><option value="edge_small">Winner: 0.5% edge for the first</option><option value="edge_wide">Winner: 20% edge for the first</option></select></div>
           </div>
           <div class="actions"><button type="submit" class="btn primary" id="fix-run">Check the fix</button></div>
           <p class="err" id="fix-err" aria-live="polite"></p>

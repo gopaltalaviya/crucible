@@ -16,7 +16,7 @@ from .spec import SpecError, parse_spec
 from .targets import load_target
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"      # beside the package, from whatever folder the command runs
-DEFAULT_TARGETS = tuple(f"{name}={EXAMPLES / f'{name}_subnet'}" for name in ("weak", "hardened", "guarded", "ranked"))
+DEFAULT_TARGETS = tuple(f"{name}={EXAMPLES / f'{name}_subnet'}" for name in ("weak", "hardened", "guarded", "ranked", "winner"))
 
 
 SS58_RE = re.compile(r"[1-9A-HJ-NP-Za-km-z]{47,48}")
@@ -244,5 +244,5 @@ def add_parser(sub) -> None:
     for parser, func in ((k, cmd_check), (t, cmd_targets), (p, cmd_prepare), (f, cmd_search), (c, cmd_commit), (m, cmd_miner), (v, cmd_validator)):
         if parser in (t, p, f, v, k):
             parser.add_argument("--target", action="append", metavar="NAME=DIR",
-                                help="a target scenario folder (default: weak, hardened, guarded and ranked)")
+                                help="a target scenario folder (default: weak, hardened, guarded, ranked and winner)")
         parser.set_defaults(func=func)

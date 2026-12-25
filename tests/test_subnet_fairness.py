@@ -60,7 +60,7 @@ class LuckTest(unittest.TestCase):
                          {f.key for f in judge(t, spec(t, junk, idle), block(50))})
 
     def test_junk_alone_is_never_a_finding_on_a_default_target(self):
-        for name in ("weak", "hardened", "guarded", "ranked"):
+        for name in ("weak", "hardened", "guarded", "ranked", "winner"):
             t = load_target(ROOT / f"{name}_subnet", name)
             for n in range(6):
                 self.assertEqual(judge(t, spec(t, {"name": "m", "kind": "junk"}), block(n)), [], (name, n))

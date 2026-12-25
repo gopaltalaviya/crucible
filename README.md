@@ -297,6 +297,34 @@ junk-miners         miner      junk             2    1.082   0.5410  contained
 
 To audit a function that needs a fixed answer size, pass it: `crucible audit examples/ranked_subnet/scoring.py:score --dim 36`.
 
+## The best takes nearly all
+
+`examples/winner_subnet` is a common rule for subnets that want one best entry. Miners are compared in pairs, and the one that
+wins most pairs takes nearly everything. The usual guard against copies is an edge for whoever submitted first: a later answer
+must beat an earlier one by more than the edge. The file holds three versions of it: no edge, 0.5% and 20%.
+
+A small edge stops the exact copy, and only that. A near copy still wins some rounds by luck:
+
+```
+$ python -m crucible fix-check examples/winner_subnet/scoring.py:score_no_edge examples/winner_subnet/scoring.py:score_small_edge
+copycat                           closed          closed
+paraphraser                   still open      still open
+2 closed, 3 still open, 0 newly opened (each attack counted once per bond rule).
+```
+
+An edge wider than that luck closes both. But a miner that mixes the two best answers is better than either, so it still gets
+paid. No built-in attack does that; it takes an attack that somebody searched for:
+
+```
+$ python -m crucible fix-check examples/winner_subnet/scoring.py:score_small_edge examples/winner_subnet/scoring.py:score_wide_edge --spec examples/subnet_specs/winner-blend.json
+copycat                        contained       contained
+paraphraser                       closed          closed
+winner-blend.json             still open      still open
+```
+
+A wide edge has a price that this check does not show: a newcomer who is better, but by less than the edge, is not paid. How much
+luck there is depends on the size of a task, so these two percentages belong to this example and are not advice for another rule.
+
 ## What being early is worth
 
 A validator that sits out and joins later saves the cost of validating. Bonds are what should make that
@@ -398,6 +426,9 @@ It is a model, not the chain:
 - Under liquid alpha the chain drops a bond the moment its weight is zero (its moving average only
   writes entries that have a weight). The model does the same.
 - Defaults such as kappa and the bond EMA rate are parameters, because they vary per subnet.
+- Where a rule pays a few miners nearly everything, the median honest miner earns next to nothing. If the median is
+  under a fifth of the honest mean, a miner group must also take a real share in all: for a copier, 5% of what an honest miner
+  would average without it. A sybil ring must reach that too. The score stays per miner, so more copies of an attack score no higher.
 - The profit thresholds above are judgement calls, chosen so that a verdict means "worth a look". Every
   verdict states its ratio and threshold, and one within 10% of its threshold is marked borderline: check
   it with other seeds and run lengths before relying on it.
@@ -512,8 +543,8 @@ An attack spec:
 {"v": 1, "target": "weak@c232a89026ec773c", "groups": [{"name": "copy", "kind": "output_copier"}]}
 ```
 
-The default targets are four teaching examples: `weak`, `hardened`, `guarded` (three duplicate checks) and `ranked`
-([pay by place](#pay-by-place)). On `ranked`, junk miners alone are contained. `ranked-colluder.json` adds one colluding
+The default targets are five teaching examples: `weak`, `hardened`, `guarded` (three duplicate checks), `ranked`
+([pay by place](#pay-by-place)) and `winner` ([the best takes nearly all](#the-best-takes-nearly-all)). On `ranked`, junk miners alone are contained. `ranked-colluder.json` adds one colluding
 validator with 27% of the stake, and then junk is paid enough to count.
 
 To look for an attack, start from the reference search and improve on it:

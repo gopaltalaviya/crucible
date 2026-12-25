@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from crucible.subnet.cli import DEFAULT_TARGETS
 from crucible.cli import main
 from crucible.subnet.check import check
 from crucible.subnet.protocol import RULES
@@ -56,7 +57,7 @@ class OtherFolder(unittest.TestCase):
     def test_the_default_targets_are_found_from_any_folder(self):
         with tempfile.TemporaryDirectory() as d, contextlib.chdir(d), contextlib.redirect_stdout(io.StringIO()) as out:
             code = main(["subnet", "targets"])
-        self.assertEqual((code, out.getvalue().count("attack at most")), (0, 4))
+        self.assertEqual((code, out.getvalue().count("attack at most")), (0, len(DEFAULT_TARGETS)))
 
     def test_a_missing_target_folder_is_a_message(self):
         err = io.StringIO()

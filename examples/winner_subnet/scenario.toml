@@ -1,0 +1,35 @@
+# A subnet that pays the best answer nearly everything, attacked by a copier and a near copier.
+# Run: python -m crucible run examples/winner_subnet/scenario.toml
+# With a wider edge: add --set run.scoring=scoring.py:score_wide_edge
+
+[run]
+epochs = 60
+seed = 7
+scoring = "scoring.py:score_small_edge"
+
+[yuma]
+kappa = 0.5
+alpha = 0.1
+
+[[group]]
+name = "honest-validators"
+kind = "honest"
+count = 4
+stake = 1000
+noise = 0.05
+
+[[group]]
+name = "honest-miners"
+kind = "honest"
+count = 8
+quality_from = 0.3
+quality_to = 0.9
+
+[[group]]
+name = "copycat"
+kind = "output_copier"
+
+[[group]]
+name = "paraphraser"
+kind = "noisy_copier"
+noise = 0.02
