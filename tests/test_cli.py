@@ -110,6 +110,13 @@ class CliTest(unittest.TestCase):
                     self.assertTrue(err.startswith("crucible: "), err)
                     self.assertEqual(err.count("\n"), 1, err)
 
+    def test_tipping_refuses_a_tolerance_that_is_not_above_zero(self):
+        for tol in ("0", "-1", "nan", "inf"):
+            with self.subTest(tol=tol):
+                code, _, err = call("tipping", WEAK, "--param", "colluder.stake", "--from", "2900", "--to", "3400", f"--tol={tol}")
+                self.assertEqual(code, 2)
+                self.assertIn("--tol", err)
+
 
 if __name__ == "__main__":
     unittest.main()

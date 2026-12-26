@@ -189,9 +189,11 @@ def tipping(scenario: Scenario, param: str, lo: float, hi: float, tol: float | N
         raise ScenarioError(f"--from and --to must be numbers, got {lo!r} and {hi!r}")
     if lo >= hi:
         raise ScenarioError(f"--from must be below --to, got {lo} and {hi}")
+    if tol is not None and not 0 < tol < float("inf"):
+        raise ScenarioError(f"--tol must be a number above 0, got {tol}")
     # Integers only when both ends are integers and the setting is not already a real number (quality 0.6).
     integer = isinstance(lo, int) and isinstance(hi, int) and not isinstance(_setting(scenario.raw, param), float)
-    step = 1 if integer else (tol if tol is not None and tol > 0 else (hi - lo) / 1000)
+    step = 1 if integer else (tol if tol is not None else (hi - lo) / 1000)
     cache: dict[float, dict[str, bool]] = {}
 
     def marks(x: float) -> dict[str, bool]:
