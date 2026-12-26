@@ -45,8 +45,8 @@ def cmd_targets(args) -> int:
 
 def cmd_prepare(args) -> int:
     from .miner import prepare
-    text = Path(args.spec).read_text(encoding="utf-8")
     try:
+        text = Path(args.spec).read_text(encoding="utf-8")
         if not SS58_RE.fullmatch(args.hotkey):
             raise SpecError("--hotkey must be the hotkey's address (ss58), not its wallet name")
         head = json.loads(text)

@@ -108,6 +108,27 @@ class Apart(unittest.TestCase):
             cli._apart(mock.Mock(id="weak@1"), {}, ())
         self.assertIn("no verdict on a spec for weak@1", err.getvalue())
 
+    def test_a_spec_that_cannot_be_read_or_stored_exits_2(self):
+        good = ROOT / "subnet_specs" / "copier.json"
+        with tempfile.TemporaryDirectory() as d:
+            binary, taken = Path(d) / "bin.json", Path(d) / "taken"
+            binary.write_bytes(b"\xff\xfe\x00")
+            taken.write_text("a file, not a folder")
+            for spec, folder in ((Path(d) / "none.json", Path(d) / "s"), (binary, Path(d) / "s"), (good, taken)):
+                with self.subTest(spec=spec.name, folder=folder.name), contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(main(["subnet", "prepare", str(spec), "--hotkey", SS58, "--specs", str(folder)]), 2)
+                    self.assertTrue(err.getvalue().startswith("crucible: "), err.getvalue())
+
+    def test_a_missing_sdk_exits_2_because_1_would_accuse_the_validator(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("sys.modules", {"bittensor": None}), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            evidence = Path(d) / "e.json"
+            evidence.write_text("{}")
+            with self.assertRaises(SystemExit) as cm:
+                main(["subnet", "check", str(evidence), "--netuid", "1"])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn("bittensor SDK", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import re
+import sys
 from typing import Any
 
 from .protocol import parse_commit
@@ -16,7 +17,8 @@ def _bt() -> Any:
     try:
         import bittensor
     except ImportError:
-        raise SystemExit("this command needs the bittensor SDK: pip install 'bittensor>=11.3,<12'") from None
+        print("crucible: this command needs the bittensor SDK: pip install 'bittensor>=11.3,<12'", file=sys.stderr)
+        raise SystemExit(2) from None   # not 1: from `check` that would mean the validator has a problem
     return bittensor
 
 

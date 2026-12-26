@@ -97,6 +97,19 @@ class CliTest(unittest.TestCase):
             self.assertEqual(cm.exception.code, 2, port)
             self.assertIn("0 to 65535", err.getvalue())
 
+    def test_a_report_that_cannot_be_written_exits_2_never_1(self):
+        # 1 means "an attack profits" to a CI job
+        rule = str(EXAMPLES / "weak_subnet" / "scoring.py") + ":score"
+        with tempfile.TemporaryDirectory() as d:
+            nowhere = str(Path(d) / "missing" / "out.json")
+            for argv in (("run", WEAK, "--json", nowhere), ("run", WEAK, "--html", nowhere), ("audit", rule, "--epochs", "5", "--json", nowhere),
+                         ("price", rule, "--seeds", "1", "--epochs", "5", "--json", nowhere)):
+                with self.subTest(argv=argv[0::3]):
+                    code, _, err = call(*argv)
+                    self.assertEqual(code, 2)
+                    self.assertTrue(err.startswith("crucible: "), err)
+                    self.assertEqual(err.count("\n"), 1, err)
+
 
 if __name__ == "__main__":
     unittest.main()

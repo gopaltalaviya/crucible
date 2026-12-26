@@ -239,6 +239,6 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         return args.func(args)
-    except ScenarioError as e:
+    except (ScenarioError, OSError) as e:   # a file that cannot be read or written is never 1, which means a finding
         print(f"crucible: {e}", file=sys.stderr)
         return 2
