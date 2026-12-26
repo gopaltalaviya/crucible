@@ -3,7 +3,7 @@
 import unittest
 from types import SimpleNamespace as NS
 
-from crucible.subnet.btchain import BittensorChain, address
+from crucible.subnet.btchain import BittensorChain, address, is_hotkey
 
 
 def axon(ip, port=8091, ip_type=4):
@@ -39,6 +39,23 @@ class AddressTest(unittest.TestCase):
         for bad in (None, {}, axon(0), axon(103784026349467), axon(1, port=0), axon(1, port=70000), axon("x"), axon(-1),
                     axon(2**128, ip_type=6), axon(1, ip_type=9)):
             self.assertIsNone(address(bad), bad)
+
+
+class HotkeyTest(unittest.TestCase):
+    ALICE = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY"      # the public development key
+
+    def test_a_name_that_is_no_address_has_no_commitment_and_the_node_is_not_asked(self):
+        c = BittensorChain.__new__(BittensorChain)
+        c.netuid, c.sub = 7, NS(at=lambda block: self.fail("asked the node"))
+        for bad in ("x", "", "not-an-address", self.ALICE[:-1], self.ALICE[:-1] + "Z", self.ALICE + "Y", "0" * 48, "1" * 48):
+            self.assertFalse(is_hotkey(bad), bad)
+            self.assertIsNone(c.commitment(bad, 5), bad)
+
+    def test_a_real_address_is_looked_up(self):
+        self.assertTrue(is_hotkey(self.ALICE))
+        c = BittensorChain.__new__(BittensorChain)
+        c.netuid, c.sub = 7, NS(at=lambda block: NS(identity=NS(commitment=lambda n, h: NS(block=block, data=h))))
+        self.assertEqual(c.commitment(self.ALICE, 5), (5, self.ALICE))
 
 
 class ReadTest(unittest.TestCase):

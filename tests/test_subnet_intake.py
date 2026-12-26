@@ -54,7 +54,7 @@ class Intake(unittest.TestCase):
             self.assertIn("9.0 s", self.problems("return np.exp(-((outputs - truth) ** 2).mean(axis=1))"))
 
     def test_a_rule_that_answers_differently_each_time_is_refused(self):
-        answers = iter([[], [["k", 2.0, []]]] * 10)
+        answers = iter([[["k", 2.0, []]], [["k", 2.0, []], ["other", 1.0, []]]] * 10)
         self.assertIn("twice", self.problems("return np.exp(-((outputs - truth) ** 2).mean(axis=1))", lambda *a: next(answers)))
 
     def test_no_verdict_is_a_reason_not_a_crash(self):

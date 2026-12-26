@@ -63,13 +63,13 @@ def report(target: Target, judging: Judging) -> Report:
             found = judging(target, spec, SEEDS)
             seconds = time.monotonic() - start
             worst = max((severity for _, severity, _ in found), default=0.0)
-            again = max((severity for _, severity, _ in judging(target, spec, SEEDS)), default=0.0)
+            again = judging(target, spec, SEEDS)
         except Unjudged as e:
             out.problems.append(f"{name}: no verdict: {e}")
             continue
         out.tries.append(Try(name, worst, seconds))
-        if again != worst:
-            out.problems.append(f"{name}: judged twice, two answers ({worst:.2f} and {again:.2f})")
+        if again != found:
+            out.problems.append(f"{name}: judged twice, two answers ({found} and {again})")
         if seconds > SLOWEST:
             out.problems.append(f"{name}: took {seconds:.1f} s to judge, more than {SLOWEST:g} s")
         if name == "junk" and worst:

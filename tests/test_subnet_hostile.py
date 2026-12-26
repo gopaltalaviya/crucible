@@ -182,8 +182,14 @@ class BrokenState(NodeCase):
         v = self.validator()
         paid = v.step()
         good = v.state.read_text(encoding="utf-8")
-        for broken in ("", good[:40], "[]", '{"settled": []}', '{"rounds": {}}', '{"since": "x"}', "\0" * 50):
-            with self.subTest(broken[:20]), redirect_stdout(io.StringIO()) as out:
+        parts = json.loads(good)
+        [name] = parts["settled"]
+        inside = [{**parts, **change} for change in (
+            {"rounds": [5]}, {"rounds": [[]]}, {"rounds": [[1, [2]]]}, {"settled": {name: 5}}, {"settled": {name: [["k", "x", []]]}},
+            {"settled": {"alice": []}}, {"seen": {"alice": "x"}}, {"last": {"alice": None}}, {"tried": {name: "x"}}, {"specs": {}},
+            {"specs": {name: 5}}, {"before": {"alice:10": 5}}, {"pending": {name: 5}})]
+        for broken in (*map(json.dumps, inside), "", good[:40], "[]", '{"settled": []}', '{"rounds": {}}', '{"since": "x"}', "\0" * 50):
+            with self.subTest(broken[-90:]), redirect_stdout(io.StringIO()) as out:
                 v.state.write_text(broken, encoding="utf-8")
                 again = self.validator()
                 self.assertIn("could not be read", out.getvalue())

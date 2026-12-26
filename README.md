@@ -560,7 +560,7 @@ can be a target: honest work is paid, junk is not, and verdicts are quick and re
 ```
 
 It exits 1 when honest miners earn nothing, plain junk is paid, a verdict takes more than five seconds or changes when repeated. Try your own rule
-with `--target NAME=FOLDER`, where the folder holds a `scenario.toml` and its scoring file. It runs that file, so read it first.
+with `--target NAME=FOLDER`, where the folder holds a `scenario.toml` and its scoring file. It runs that file, so read it first. A report cannot see everything: a rule that looks at the clock can pass today and answer differently tomorrow.
 
 To look for an attack, start from the reference search and improve on it:
 
@@ -624,7 +624,8 @@ unproven, and 2 when the chain could not be read: an ordinary node keeps only re
 or an archive node. On a subnet that hides weights for a while (commit-reveal), the chain may still show an older round. The evidence lists the weights
 the validator set before. Weights on chain that are not in that list are wrong. Those that are in it stay unproven until the newest ones show, and
 `check` says when the rules would have given something else for that block. The list is the validator's own word, so one that is unproven
-at every check deserves a question.
+at every check deserves a question. Above all one whose list always starts too late to compare: one check cannot tell it from a validator that
+has just started, but two checks a few hours apart can.
 Only the validator saw whether a miner answered it, so a miner it calls silent, or has not judged yet, is always
 listed as unproven, with whether that miner answers now. So is a commitment of a hotkey that left, when the validator does not
 know its spec.

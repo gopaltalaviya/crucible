@@ -4,6 +4,7 @@ Miners and validators run on Linux (or WSL2); the SDK does not support mining or
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import re
 from typing import Any
@@ -35,6 +36,22 @@ def address(axon: Any) -> str | None:
     except (TypeError, KeyError, ValueError):
         return None
     return f"http://[{host}]:{port}" if host.version == 6 else f"http://{host}:{port}"
+
+
+BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def is_hotkey(text: str) -> bool:
+    """Whether this is an address the chain can know: 35 bytes in base58, the last two a checksum of the others."""
+    if not 46 <= len(text) <= 48 or not set(text) <= set(BASE58):
+        return False
+    n = 0
+    for c in text:
+        n = n * 58 + BASE58.index(c)
+    if n >> 280:
+        return False
+    raw = n.to_bytes(35, "big")
+    return raw[0] == 42 and hashlib.blake2b(b"SS58PRE" + raw[:-2]).digest()[:2] == raw[-2:]
 
 
 def _too_soon(e: Exception) -> bool:
@@ -81,6 +98,8 @@ class BittensorChain:
     def commitment(self, hotkey: str, block: int) -> tuple[int, str] | None:
         """What the chain showed for the hotkey at that block, as (commit block, text). Blocks older than the node
         keeps need an archive node; a read that fails raises, and the validator sets no weights that round."""
+        if not is_hotkey(hotkey):
+            return None     # invented, in somebody's evidence file: the SDK's error for it would look like a node that has no answer
         c = self.sub.at(block).identity.commitment(self.netuid, hotkey)
         return None if c is None else (int(c.block), c.data if isinstance(c.data, str) else "")
 

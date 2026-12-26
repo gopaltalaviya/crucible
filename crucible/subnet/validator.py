@@ -32,6 +32,7 @@ MAX_PEER = 16 << 20     # bytes of another validator's evidence that are read, a
 BUDGET = 8          # hotkeys that get a turn per round, at most; the rest wait for the next round
 DEADLINE = 10.0     # seconds of one turn for all fetches (connect, send, and read every byte), and as many for judging
 ROUNDS = 200        # changes of its own weights a validator remembers and publishes
+CLAIM_RE = re.compile(r"[!-9;-~]{1,64}:(0|[1-9][0-9]{0,9}):[0-9a-f]{64}")     # hotkey:block:hash
 STATUS_RE = re.compile(rb"HTTP/1\.[01] 200 ")
 
 
@@ -141,6 +142,33 @@ def payout(names: dict[str, tuple[int | None, str, int]], settled: dict[str, lis
     return weights(scores, cap, burn_uid), waiting
 
 
+def _number(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _finding(f) -> bool:
+    return isinstance(f, list) and len(f) == 3 and isinstance(f[0], str) and _number(f[1]) and isinstance(f[2], list)
+
+
+def _sound(s) -> bool:
+    """Whether a saved state has the shape this validator writes, down to every value a round uses."""
+    if not isinstance(s, dict) or not all(isinstance(s.get(k, {}), dict) for k in
+                                          ("settled", "before", "last", "tried", "seen", "specs", "pending")):
+        return False
+    settled, specs, rounds = s.get("settled", {}), s.get("specs", {}), s.get("rounds", [])
+    return (isinstance(s.get("since"), int | None)
+            and all(isinstance(b, int) for k in ("last", "tried", "seen") for b in s.get(k, {}).values())
+            and all(CLAIM_RE.fullmatch(n) and isinstance(v, list) and all(map(_finding, v)) for n, v in settled.items())
+            and settled.keys() <= specs.keys()
+            and all(isinstance(c, dict) and isinstance(c.get("spec"), str) and isinstance(c.get("nonce"), str)
+                    for c in [*specs.values(), *s.get("pending", {}).values()])
+            and all(b is None or isinstance(b, list) and len(b) == 2 and isinstance(b[0], int) and isinstance(b[1], str)
+                    for b in s.get("before", {}).values())
+            and isinstance(rounds, list)
+            and all(isinstance(r, list) and len(r) == 2 and isinstance(r[0], int) and isinstance(r[1], dict)
+                    and all(map(_number, r[1].values())) for r in rounds))
+
+
 class Validator:
     def __init__(self, chain, targets: dict[str, Target], state: str | Path, burn_uid: int, cap: float,
                  allow_private: bool = False, peers: Iterable[str | Path] = (), judging: Judging | None = None):
@@ -175,8 +203,7 @@ class Validator:
         validator that starts anew sets no weights until it has tried every commitment again."""
         try:
             s = json.loads(self.state.read_text(encoding="utf-8"))
-            if isinstance(s, dict) and all(isinstance(s.get(k, {}), dict) for k in ("settled", "before", "last", "tried", "seen", "specs", "pending")) \
-                    and isinstance(s.get("rounds", []), list) and isinstance(s.get("since"), int | None):
+            if _sound(s):
                 return s
         except FileNotFoundError:
             return {}

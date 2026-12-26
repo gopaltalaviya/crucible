@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -22,13 +21,12 @@ from .judge import Unjudged
 from .protocol import DELAY, RULES, commit_text, history
 from .spec import commitment, parse_spec
 from .targets import Target
-from .validator import Judging, fetch, findings_of, payout
+from .validator import CLAIM_RE, Judging, fetch, findings_of, payout
 from .verify import seeds_from
 
 VERSION = 1
 CLOSE = 1e-5            # two computations of the same number, on two machines
 MAX_AGE = 1200          # blocks (four hours): older evidence says nothing about the weights set now
-CLAIM_RE = re.compile(r"[!-9;-~]{1,64}:(0|[1-9][0-9]{0,9}):[0-9a-f]{64}")     # hotkey:block:hash
 LEFT_READS = 1000        # claims of hotkeys that left which are looked up, at most: each is one question to the node
 CLOSE_ON_CHAIN = 1e-3   # the chain rounds each weight to 1 in 65,535
 
@@ -96,8 +94,10 @@ def _hidden(rounds: list[tuple[int, dict[int, float]]], on_chain: dict[int, floa
             return Row("unproven", f"weights on chain: {on_chain}, which the validator lists for block {at}; {agree}. "
                                    "This subnet hides weights for a while: check again later")
     if rounds[0][0] > since:
-        return Row("unproven", f"weights on chain: {on_chain}, and the validator's list starts at block {rounds[0][0]}, too late to compare: "
-                               "check again later")
+        # A validator that has just started looks like this once. One that keeps starting its list anew hides what it set.
+        return Row("unproven", f"weights on chain: {on_chain}, and the validator's list starts at block {rounds[0][0]}, too late to compare. "
+                               f"The rules give {rules(since)} for block {since}. Check again later: a validator whose list still starts too late "
+                               "then is hiding what it set")
     return Row("problem", f"weights on chain: {on_chain}, which the validator never listed")
 
 
