@@ -1,12 +1,17 @@
+import contextlib
 import io
 import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from crucible.cli import main
+from crucible.subnet import cli
+from crucible.subnet.judge import Unjudged
 from crucible.subnet.protocol import parse_commit
+from crucible.subnet.spec import Limits, SpecError, parse_spec
 
 ROOT = Path(__file__).resolve().parent.parent / "examples"
 
@@ -56,6 +61,52 @@ class SubnetCliTest(unittest.TestCase):
             code, _ = out(["subnet", "prepare", str(spec), "--hotkey", "default", "--specs", d,
                            "--target", f"weak={ROOT / 'weak_subnet'}"])
             self.assertEqual(code, 2)
+
+
+class Apart(unittest.TestCase):
+    """The commands that judge other people's specs do it in a process with limits."""
+
+    def test_check_and_validator_judge_apart(self):
+        chain = mock.Mock()
+        with mock.patch("crucible.subnet.btchain.BittensorChain", chain), tempfile.TemporaryDirectory() as d, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            file = Path(d) / "v.json"
+            file.write_text("{}", encoding="utf-8")
+            with mock.patch("crucible.subnet.check.check", return_value=[]) as check:
+                main(["subnet", "check", str(file), "--netuid", "1"])
+            with mock.patch("crucible.subnet.validator.Validator") as made, mock.patch("crucible.subnet.cli.run_rounds", return_value=0):
+                main(["subnet", "validator", "--netuid", "1", "--wallet", "w", "--hotkey", "h", "--state", str(Path(d) / "s.json"),
+                      "--burn-uid", "0", "--once"])
+        self.assertIs(check.call_args.kwargs["judging"], cli._apart)
+        self.assertIs(made.call_args.kwargs["judging"], cli._apart)
+
+    def test_a_validator_that_cannot_judge_does_not_start(self):
+        """It would send everything to the burn uid, round after round."""
+        err = io.StringIO()
+        with mock.patch("crucible.subnet.btchain.BittensorChain") as chain, tempfile.TemporaryDirectory() as d, \
+                mock.patch("crucible.subnet.isolate.isolated", side_effect=Unjudged("cannot start")), \
+                mock.patch("crucible.subnet.cli.run_rounds", return_value=0) as rounds, contextlib.redirect_stderr(err):
+            code = main(["subnet", "validator", "--netuid", "1", "--wallet", "w", "--hotkey", "h", "--state", str(Path(d) / "s.json"), "--once"])
+        self.assertEqual(code, 2)
+        self.assertIn("cannot judge", err.getvalue())
+        rounds.assert_not_called()
+        chain.assert_not_called()
+
+    def test_a_target_too_small_to_attack_does_not_stop_the_start(self):
+        small = mock.Mock(id="small@0123456789abcdef", limits=Limits(max_neurons=0, max_stake=0.0))
+        spec = json.dumps({"v": 1, "target": small.id, "groups": [{"name": "copy", "kind": "output_copier"}]})
+        with self.assertRaisesRegex(SpecError, "neurons"):
+            parse_spec(spec, small.limits)
+        with mock.patch("crucible.subnet.isolate.isolated") as judged:
+            self.assertTrue(cli._can_judge({small.id: small}))
+        judged.assert_not_called()
+
+    def test_no_verdict_is_said_and_passed_on(self):
+        err = io.StringIO()
+        with mock.patch("crucible.subnet.isolate.isolated", side_effect=Unjudged("took too long")), contextlib.redirect_stderr(err), \
+                self.assertRaises(Unjudged):
+            cli._apart(mock.Mock(id="weak@1"), {}, ())
+        self.assertIn("no verdict on a spec for weak@1", err.getvalue())
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from crucible.subnet import validator
+from crucible.subnet.judge import Unjudged
 from crucible.subnet.check import check, report
 from crucible.subnet.validator import Validator
 from tests.test_subnet_node import COPY, JUNK, NodeCase
@@ -55,6 +56,74 @@ class CheckTest(NodeCase):
     def test_an_honest_validator_checks_out(self):
         self.assertEqual(self.problems(self.evidence), [])
         self.assertEqual({int(u): w for u, w in self.evidence["weights"].items()}, self.chain.weights)
+
+    def test_no_verdict_is_neither_a_refusal_nor_a_lie(self):
+        """The judging process can fail on one machine and not on another, so a failure must not decide anything."""
+        def fails(target, spec, seeds):
+            raise Unjudged("took too long")
+        rows = check(self.chain, {self.t.id: self.t}, self.evidence, judging=fails, **RULES)
+        self.assertEqual([r.text for r in rows if r.level == "problem"], [])
+        self.assertEqual(sum("could not be replayed here" in r.text for r in rows if r.level == "unproven"), 3)
+        self.assertEqual([r.text for r in rows if r.level == "ok"], ["weights: recomputed and equal (2 uids)"])
+        self.assertEqual(sum("what the validator published" in r.text for r in rows if r.level == "unproven"), 3)
+
+        v = Validator(self.chain, {self.t.id: self.t}, Path(self.dir.name) / "fails.json", burn_uid=0, cap=5.0,
+                      allow_private=True, judging=fails)
+        self.assertEqual(v.step(), {0: 1.0})
+        self.assertEqual((v.settled, v.specs, len(v.tried)), ({}, {}, 3))
+        v.judging = None      # the next round can: nothing was lost
+        self.chain.block += 1
+        self.assertEqual(v.step(), self.chain.weights)
+        self.assertEqual({n: f for n, f in v.settled.items()}, self.v.settled)
+
+    def test_a_spec_without_a_verdict_is_kept_when_its_miner_goes_silent(self):
+        """The miner did its part. A failure on this machine must not cost it the finding, not even over a restart."""
+        def fails(target, spec, seeds):
+            raise Unjudged("took too long")
+        file = Path(self.dir.name) / "kept.json"
+
+        def node(judging):
+            return Validator(self.chain, {self.t.id: self.t}, file, burn_uid=0, cap=5.0, allow_private=True, judging=judging)
+        node(fails).step()
+        self.chain.urls[1] = "http://127.0.0.1:9"        # nothing listens there
+        self.chain.block += 1
+        v = node(None)
+        w = v.step()
+        self.assertIn(1, w)
+        self.assertNotIn(2, w)
+        self.assertEqual(v.pending, {})
+
+    def test_a_lie_about_weights_is_caught_without_a_replay(self):
+        """The weights must follow from the findings the validator itself published, replayed or not."""
+        def fails(target, spec, seeds):
+            raise Unjudged("took too long")
+
+        def problems(change):
+            e = copy.deepcopy(self.evidence)
+            change(e)
+            return [r.text for r in check(self.chain, {self.t.id: self.t}, e, judging=fails, **RULES) if r.level == "problem"]
+
+        def move(e):
+            e["weights"]["2"] = e["weights"].pop("1")
+            e["rounds"][-1][1] = dict(e["weights"])
+        self.assertIn("weights: the rules give", " ".join(problems(move)))
+        self.assertIn("not findings this spec can have", " ".join(problems(lambda e: self.claim(e, "alice").update(findings=[["x", 1, []]]))))
+
+    def test_a_first_finder_judged_late_still_takes_the_pay_back(self):
+        failed = []
+
+        def first_fails(target, spec, seeds):
+            if not failed:
+                failed.append(1)
+                raise Unjudged("took too long")
+            return validator.findings_of(target, spec, seeds)
+        v = Validator(self.chain, {self.t.id: self.t}, Path(self.dir.name) / "late.json", burn_uid=0, cap=5.0,
+                      allow_private=True, judging=first_fails)
+        self.assertIn(2, v.step())      # alice's try gave no verdict, so for now bob looks first
+        self.chain.block += 1
+        w = v.step()
+        self.assertIn(1, w)
+        self.assertNotIn(2, w)
 
     def test_moving_weight_is_caught(self):
         def move(e):

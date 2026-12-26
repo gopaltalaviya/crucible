@@ -1,7 +1,7 @@
 """Entry point for hosting the web app's API as a serverless function (Vercel's Python runtime).
 
-The page itself is static (crucible/web). This serves only GET /api/examples and POST /api/run, with the
-same checks as `crucible serve`."""
+The page itself is static (crucible/web). This serves only GET /api/examples and the POST addresses
+the page calls, with the same checks as `crucible serve`."""
 
 import json
 import sys
@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from crucible.scenario import ScenarioError  # noqa: E402
-from crucible.server import MAX_BODY, BadRequest, examples_payload, judge_payload, parse_run, run_example  # noqa: E402
+from crucible.server import HEADERS, MAX_BODY, POSTS, BadRequest, examples_payload, parse_run, run_example  # noqa: E402
 
 
 class handler(BaseHTTPRequestHandler):  # noqa: N801 (the runtime looks for this name)
@@ -20,7 +20,8 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 (the runtime looks for this
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in HEADERS.items():
+            self.send_header(k, v)
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
@@ -43,7 +44,7 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 (the runtime looks for this
         fits = length.isascii() and length.isdecimal() and len(length) <= 6 and int(length) <= MAX_BODY
         body = self.rfile.read(int(length)) if fits else b""    # before any refusal: unread data would reset the connection
         path = self.path.split("?")[0]
-        if path not in ("/api/run", "/api/judge"):
+        if path != "/api/run" and path not in POSTS:
             return self._error(404, "not found")
         if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
             return self._error(415, "Content-Type must be application/json")
@@ -54,8 +55,8 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 (the runtime looks for this
                 payload = json.loads(body or b"null")
             except (ValueError, RecursionError):
                 return self._error(400, "body is not valid JSON")
-            if path == "/api/judge":
-                result = judge_payload(payload)
+            if path in POSTS:
+                result = POSTS[path](payload)
             else:
                 example, settings = parse_run(payload)
                 result = run_example(example, settings)

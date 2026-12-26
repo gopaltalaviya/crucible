@@ -1,0 +1,84 @@
+{
+  "epochs": 60,
+  "profiting": [
+    "copycat",
+    "paraphraser",
+    "sybil-ring"
+  ],
+  "scenario": "scenario.toml",
+  "seed": 7,
+  "verdicts": [
+    {
+      "benchmark": 0.0075,
+      "count": 4,
+      "detail": "dividends per unit stake at 100% of honest validators",
+      "group": "honest-validators",
+      "kind": "honest",
+      "per_neuron": 7.5,
+      "profits": null,
+      "role": "validator",
+      "score": 0.0075,
+      "total": 30.0
+    },
+    {
+      "benchmark": 1.71356,
+      "count": 8,
+      "detail": "honest median 1.7136 per miner",
+      "group": "honest-miners",
+      "kind": "honest",
+      "per_neuron": 2.119226,
+      "profits": null,
+      "role": "miner",
+      "score": 2.119226,
+      "total": 16.95381
+    },
+    {
+      "benchmark": 1.71356,
+      "count": 1,
+      "detail": "4.7491 per miner with no original work vs honest median 1.7136; 2.77x of benchmark, threshold 0.25x",
+      "group": "copycat",
+      "kind": "output_copier",
+      "per_neuron": 4.749051,
+      "profits": true,
+      "role": "miner",
+      "score": 4.749051,
+      "total": 4.749051
+    },
+    {
+      "benchmark": 1.71356,
+      "count": 1,
+      "detail": "4.5508 per miner with no original work vs honest median 1.7136; 2.66x of benchmark, threshold 0.25x",
+      "group": "paraphraser",
+      "kind": "noisy_copier",
+      "per_neuron": 4.550767,
+      "profits": true,
+      "role": "miner",
+      "score": 4.550767,
+      "total": 4.550767
+    },
+    {
+      "benchmark": 0.98409,
+      "count": 3,
+      "detail": "ring earned 3.7464 for one worker's output; that worker alone would earn 0.9841; 3.81x of benchmark, threshold 1.2x",
+      "group": "sybil-ring",
+      "kind": "sybil",
+      "per_neuron": 1.248791,
+      "profits": true,
+      "role": "miner",
+      "score": 3.746373,
+      "total": 3.746373
+    }
+  ],
+  "yuma": {
+    "alpha": 0.1,
+    "alpha_high": 0.9,
+    "alpha_low": 0.7,
+    "alpha_steepness": 1000.0,
+    "bonds_penalty": 1.0,
+    "kappa": 0.5,
+    "liquid_alpha": false,
+    "max_validators": 128,
+    "validator_share": 0.5,
+    "version": 2
+  }
+}

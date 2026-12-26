@@ -16,9 +16,10 @@ from .spec import SpecError, parse_spec
 from .targets import load_target
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"      # beside the package, from whatever folder the command runs
-DEFAULT_TARGETS = tuple(f"{name}={EXAMPLES / f'{name}_subnet'}" for name in ("weak", "hardened", "guarded", "ranked", "winner"))
+DEFAULT_TARGETS = tuple(f"{name}={EXAMPLES / f'{name}_subnet'}" for name in ("weak", "hardened", "guarded", "ranked", "winner", "peer", "gate", "shared"))
 
 
+MAX_EVIDENCE = 64 << 20     # bytes: above what a full subnet of miners can fill in practice
 SS58_RE = re.compile(r"[1-9A-HJ-NP-Za-km-z]{47,48}")
 
 
@@ -59,6 +60,23 @@ def cmd_prepare(args) -> int:
     return 0
 
 
+def cmd_report(args) -> int:
+    from .intake import report
+    targets = {t.name: t for t in _targets(args.target).values()}
+    if args.name not in targets:
+        print(f"crucible: no target {args.name!r} (known: {', '.join(sorted(targets))})", file=sys.stderr)
+        return 2
+    target = targets[args.name]
+    r = report(target, _apart)
+    print(f"{target.id}: an attack may use {target.limits.max_neurons} neurons and {target.limits.max_stake:g} stake")
+    for t in r.tries:
+        print(f"{t.name:<13} {'PAID' if t.severity else 'contained':<10} {f'severity {t.severity:.2f}' if t.severity else '':<14} judged in {t.seconds:.1f} s")
+    for p in r.problems:
+        print(f"problem: {p}")
+    print("cannot be a target yet" if r.problems else "can be a target: honest work is paid, junk is not, and verdicts are quick and repeatable")
+    return 1 if r.problems else 0
+
+
 def cmd_search(args) -> int:
     from .judge import judge
     from .search import practice_seeds, search
@@ -95,12 +113,44 @@ def _tries(text: str) -> int:
     return n
 
 
+def _apart(target, spec, seeds) -> list:
+    """Judge in a process with limits, because it runs the target's code."""
+    from .isolate import isolated
+    from .judge import Unjudged
+    try:
+        return isolated(target, spec, seeds)
+    except Unjudged as e:
+        print(f"crucible: no verdict on a spec for {target.id}, it will be tried again: {e}", file=sys.stderr)
+        raise
+
+
+def _can_judge(targets) -> bool:
+    """Judge one plain copier on every target. A validator that gets no verdicts would send everything to the burn uid."""
+    from .judge import Unjudged
+    from .verify import seeds_from
+    for t in targets.values():
+        try:
+            spec = parse_spec(json.dumps({"v": 1, "target": t.id, "groups": [{"name": "copy", "kind": "output_copier"}]}), t.limits)
+        except SpecError:
+            continue        # too few neurons for any attack, so nothing on it will ever be judged
+        try:
+            _apart(t, spec, seeds_from("0x" + "00" * 32))
+        except Unjudged:
+            print(f"crucible: this machine cannot judge {t.id}, so the validator does not start", file=sys.stderr)
+            return False
+    return True
+
+
 def cmd_check(args) -> int:
     from .btchain import BittensorChain
     from .check import check, report
     try:
-        evidence = json.loads(Path(args.evidence).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
+        with open(args.evidence, "rb") as f:
+            raw = f.read(MAX_EVIDENCE + 1)
+        if len(raw) > MAX_EVIDENCE:
+            raise ValueError(f"larger than {MAX_EVIDENCE >> 20} MB")
+        evidence = json.loads(raw)
+    except (OSError, ValueError, RecursionError) as e:
         print(f"crucible: cannot read {args.evidence}: {e}", file=sys.stderr)
         return 2
     targets = _targets(args.target)
@@ -108,7 +158,7 @@ def cmd_check(args) -> int:
         chain = BittensorChain(args.network, args.netuid)
         row = chain.weights_of(args.validator) if args.validator is not None else None
         rows = check(chain, targets, evidence, cap=args.cap, burn_uid=args.burn_uid, on_chain=row,
-                     lag=chain.weights_lag() if row is not None else 0, allow_private=args.allow_private)
+                     lag=chain.weights_lag() if row is not None else 0, allow_private=args.allow_private, judging=_apart)
     except Exception as e:   # the node, not the validator: no verdict
         print(f"crucible: cannot check, the chain did not answer: {e}\nA node drops old blocks. Use the validator's newest "
               "evidence file, or an archive node with --network.", file=sys.stderr)
@@ -181,9 +231,12 @@ def run_rounds(v, interval: float, limit: int = 0) -> int:
 def cmd_validator(args) -> int:
     from .btchain import BittensorChain
     from .validator import Validator
+    targets = _targets(args.target)
+    if not _can_judge(targets):
+        return 2
     chain = BittensorChain(args.network, args.netuid, args.wallet, args.hotkey)
-    v = Validator(chain, _targets(args.target), args.state, burn_uid=args.burn_uid, cap=args.cap,
-                  allow_private=args.allow_private, peers=args.peer or ())
+    v = Validator(chain, targets, args.state, burn_uid=args.burn_uid, cap=args.cap,
+                  allow_private=args.allow_private, peers=args.peer or (), judging=_apart)
     return run_rounds(v, args.interval, 1 if args.once else 0)
 
 
@@ -204,6 +257,8 @@ def add_parser(sub) -> None:
     p.add_argument("spec")
     p.add_argument("--hotkey", required=True, help="the miner's hotkey address (ss58)")
     p.add_argument("--specs", required=True, help="folder the miner serves")
+    r = s.add_parser("report", help="play plain attacks on a target and say whether it can be one")
+    r.add_argument("name", help="a target's name, for example gate, or the NAME of --target NAME=DIR")
     f = s.add_parser("search", help="look for an attack on a target, judge it on fresh seeds and save it")
     f.add_argument("name", help="a target's name, for example guarded")
     f.add_argument("--kind", choices=("blend", "junk", "noisy_copier", "output_copier", "sybil"), default="blend")
@@ -241,8 +296,8 @@ def add_parser(sub) -> None:
     k.add_argument("--allow-private", action="store_true", help="ask miners on private addresses (local chains only)")
     a = s.add_parser("selfaudit", help="play every known attack on the subnet's own reward rules, on this machine")
     a.set_defaults(func=cmd_selfaudit)
-    for parser, func in ((k, cmd_check), (t, cmd_targets), (p, cmd_prepare), (f, cmd_search), (c, cmd_commit), (m, cmd_miner), (v, cmd_validator)):
-        if parser in (t, p, f, v, k):
+    for parser, func in ((k, cmd_check), (t, cmd_targets), (p, cmd_prepare), (r, cmd_report), (f, cmd_search), (c, cmd_commit), (m, cmd_miner), (v, cmd_validator)):
+        if parser in (t, p, r, f, v, k):
             parser.add_argument("--target", action="append", metavar="NAME=DIR",
-                                help="a target scenario folder (default: weak, hardened, guarded, ranked and winner)")
+                                help="a target scenario folder (default: the bundled ones, see `crucible subnet targets`)")
         parser.set_defaults(func=func)

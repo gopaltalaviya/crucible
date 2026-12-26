@@ -67,7 +67,8 @@ ONLY_ON = {"run.scoring": "near_copy_subnet"}   # the scoring functions named ab
 SWEEP_PARAM, SWEEP_VALUES = "colluder.stake", (1500, 3000, 4500, 6000, 8000)
 MAX_BODY = 4096
 JUDGE_TARGETS = {"weak_subnet": "weak", "hardened_subnet": "hardened", "guarded_subnet": "guarded",
-                 "ranked_subnet": "ranked", "winner_subnet": "winner"}
+                 "ranked_subnet": "ranked", "winner_subnet": "winner",
+                 "peer_subnet": "peer", "gate_subnet": "gate", "shared_subnet": "shared"}
 # The scoring functions the owner tools may run, with the answer size each needs. Never a visitor's own code.
 RULES = {
     "weak": ("examples/weak_subnet/scoring.py:score", 16),
@@ -226,6 +227,17 @@ def _in_a_slot(job) -> dict:
         RUNS.release()
 
 
+# On every answer. vercel.json repeats them for the hosted page, and a test compares the two.
+HEADERS = {
+    "Content-Security-Policy": CSP,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
+
+
 def _once(key: str, job) -> dict:
     """The answer for one of the few offered choices, computed the first time. A known answer needs no slot.
     Two first requests may both compute it."""
@@ -350,14 +362,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Content-Security-Policy", CSP)
-        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
-        for k, v in (extra or {}).items():
+        for k, v in {**HEADERS, **(extra or {})}.items():
             self.send_header(k, v)
         if self.close_connection:
             self.send_header("Connection", "close")

@@ -64,6 +64,15 @@ class SnapshotTest(unittest.TestCase):
     def test_winner_subnet(self):
         self.check("winner_subnet")
 
+    def test_peer_subnet(self):
+        self.check("peer_subnet")
+
+    def test_gate_subnet(self):
+        self.check("gate_subnet")
+
+    def test_shared_subnet(self):
+        self.check("shared_subnet")
+
     def test_every_example_has_a_snapshot_test(self):
         examples = {p.parent.name for p in (ROOT / "examples").glob("*/scenario.toml")}
         tested = {name[len("test_"):] for name in dir(self) if name.startswith("test_") and name.endswith("_subnet")}

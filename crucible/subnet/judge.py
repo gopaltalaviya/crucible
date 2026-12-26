@@ -22,6 +22,10 @@ PLAINER = {"noisy_copier": (("output_copier", {"noise"}),),
            "blend": (("output_copier", {"noise", "mix", "scale"}), ("noisy_copier", {"mix", "scale"}))}
 
 
+class Unjudged(Exception):
+    """Judging did not finish. That says nothing about the spec, so it is not a refusal: try again later."""
+
+
 @dataclass(frozen=True)
 class Finding:
     key: str

@@ -543,9 +543,24 @@ An attack spec:
 {"v": 1, "target": "weak@c232a89026ec773c", "groups": [{"name": "copy", "kind": "output_copier"}]}
 ```
 
-The default targets are five teaching examples: `weak`, `hardened`, `guarded` (three duplicate checks), `ranked`
-([pay by place](#pay-by-place)) and `winner` ([the best takes nearly all](#the-best-takes-nearly-all)). On `ranked`, junk miners alone are contained. `ranked-colluder.json` adds one colluding
+The default targets are eight teaching examples: `weak`, `hardened`, `guarded` (three duplicate checks), `ranked`
+([pay by place](#pay-by-place)), `winner` ([the best takes nearly all](#the-best-takes-nearly-all)), and
+three short rules with a different hole each: `peer` (pays for agreeing with the other miners), `gate` (pass or fail) and `shared` (duplicates split
+one pay). On `ranked`, junk miners alone are contained. `ranked-colluder.json` adds one colluding
 validator with 27% of the stake, and then junk is paid enough to count.
+
+`crucible subnet report` plays six plain attacks on a target and says whether a rule can be one:
+
+```
+$ python -m crucible subnet report gate
+copy          contained
+near copy     PAID       severity 1.99
+ring          contained
+can be a target: honest work is paid, junk is not, and verdicts are quick and repeatable
+```
+
+It exits 1 when honest miners earn nothing, plain junk is paid, a verdict takes more than five seconds or changes when repeated. Try your own rule
+with `--target NAME=FOLDER`, where the folder holds a `scenario.toml` and its scoring file. It runs that file, so read it first.
 
 To look for an attack, start from the reference search and improve on it:
 
@@ -616,6 +631,20 @@ know its spec.
 
 Validators can share evidence files: `crucible subnet validator --peer other.evidence.json` takes specs from them when a miner
 is silent here or has left. Each spec is checked against the hash on chain and judged again, so a peer is not trusted.
+
+### Running a target's code
+
+Judging a spec runs the target's scoring code. `crucible subnet validator` and `crucible subnet check` do that in a separate process
+with a limit on time (120 seconds a spec) and on memory (2 GB). It starts in an empty folder, sees only the few environment
+variables Python needs, and cannot start a second process (on Linux this last limit does not bind root). The code shares that process with the judge, so the answer is checked too: it
+can only name a finding that this spec could have on this target. When the process fails there is no verdict, not a refusal. The
+validator keeps the spec and tries it again on a later turn, even if the miner has gone silent, and `check` lists it as unproven.
+Before its first round the validator judges a plain copier on every target, and does not start if this machine gives no verdict. Until that turn a later finder of the same hole
+can be paid; once the older spec is judged, the pay goes to its miner. On Linux the code cannot start threads either, so a target
+that needs them gets no verdicts.
+
+These are limits, not a sandbox. The code can still read files that the user running the validator can read, and use the network.
+Read a target's scoring file before you add it, run the validator as a user of its own and not as root, and keep coldkeys off that machine.
 
 ### On a local chain, with a validator that lies
 

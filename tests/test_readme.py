@@ -51,6 +51,9 @@ class ReadmeTest(unittest.TestCase):
     def test_the_ranked_lines_are_what_the_cli_prints(self):
         self.check_block("run examples/ranked_subnet/scenario.toml", "run", str(ROOT / "examples" / "ranked_subnet"), at_least=3)
 
+    def test_the_report_lines_are_what_the_cli_prints(self):
+        self.check_block("subnet report gate", "subnet", "report", "gate", at_least=4)
+
     def test_the_audit_lines_are_what_the_cli_prints(self):
         self.check_block("audit examples/hardened_subnet/scoring.py:score",
                          "audit", f"{ROOT / 'examples' / 'hardened_subnet' / 'scoring.py'}:score", at_least=5)

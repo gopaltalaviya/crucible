@@ -11,15 +11,16 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
 import socket
 import time
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .judge import judge
+from .judge import Unjudged, judge
 from .protocol import DELAY, MAX_REPLY, RULES, ProtocolError, history
 from .score import Ledger, weights
 from .spec import NONCE_BYTES, canonical, commitment, parse_spec
@@ -27,15 +28,32 @@ from .targets import Target
 from .verify import seeds_from
 
 WINDOW = 7200 * 5   # blocks of credit that count towards weights (about five days)
-MAX_PEER = 32 << 20     # bytes of another validator's evidence that are read, at most
+MAX_PEER = 16 << 20     # bytes of another validator's evidence that are read, at most
 BUDGET = 8          # hotkeys that get a turn per round, at most; the rest wait for the next round
 DEADLINE = 10.0     # seconds of one turn for all fetches (connect, send, and read every byte), and as many for judging
 ROUNDS = 200        # changes of its own weights a validator remembers and publishes
 STATUS_RE = re.compile(rb"HTTP/1\.[01] 200 ")
 
 
+Judging = Callable[[Target, dict, tuple[int, ...]], list]
+
+
 class Silent(Exception):
     """The miner cannot be reached at all, so asking for its other specs now is a waste of the round."""
+
+
+HIDES_IPV4 = tuple(ipaddress.IPv6Network(n) for n in ("::/96", "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16"))   # an IPv4 address inside, public or not
+NOT_PUBLIC = tuple(ipaddress.ip_network(n) for n in ("fec0::/10", "5f00::/16", "192.88.99.0/24"))     # which Python calls global
+
+
+def _public(ip: str) -> bool:
+    a = ipaddress.ip_address(ip)
+    if isinstance(a, ipaddress.IPv6Address):
+        if a.ipv4_mapped is not None:
+            a = a.ipv4_mapped
+        elif any(a in n for n in HIDES_IPV4):
+            return False
+    return a.is_global and not a.is_multicast and not any(a in n for n in NOT_PUBLIC)
 
 
 def _address(url: str, allow_private: bool) -> tuple[str, str, int]:
@@ -51,7 +69,7 @@ def _address(url: str, allow_private: bool) -> tuple[str, str, int]:
     except (OSError, UnicodeError) as e:
         raise ProtocolError(f"cannot resolve miner address: {e}") from None
     ip = str(infos[0][4][0])
-    if not allow_private and not ipaddress.ip_address(ip.split("%")[0]).is_global:
+    if not allow_private and not _public(ip.split("%")[0]):
         raise ProtocolError("miner address is not a public address")
     return parts.hostname, ip, port
 
@@ -91,6 +109,8 @@ def findings_of(target: Target, spec: dict, seeds: tuple[int, ...]) -> list:
     """The findings of one spec as [key, severity, helpers]; empty when it earns nothing."""
     try:
         return [[f.key, round(f.severity, 6), list(f.helpers)] for f in judge(target, spec, seeds)]
+    except Unjudged:
+        raise
     except Exception:   # anything a miner's spec can provoke is that miner's loss, never the round's
         return []
 
@@ -123,7 +143,8 @@ def payout(names: dict[str, tuple[int | None, str, int]], settled: dict[str, lis
 
 class Validator:
     def __init__(self, chain, targets: dict[str, Target], state: str | Path, burn_uid: int, cap: float,
-                 allow_private: bool = False, peers: Iterable[str | Path] = ()):
+                 allow_private: bool = False, peers: Iterable[str | Path] = (), judging: Judging | None = None):
+        self.judging = judging      # how a spec is judged; in this process unless told otherwise
         self.chain, self.targets, self.state = chain, targets, Path(state)
         self.burn_uid, self.cap, self.allow_private = burn_uid, cap, allow_private
         self.peers = [Path(p) for p in peers]    # evidence files of other validators: a source of specs, never of verdicts
@@ -136,32 +157,54 @@ class Validator:
         self.seen: dict[str, int] = {}       # hotkey -> block at which the chain last showed a commitment of it
         self.since: int | None = None        # the block of this validator's first round
         self.specs: dict[str, dict] = {}     # settled claim -> the spec and nonce its miner handed over
+        self.pending: dict[str, dict] = {}   # the same for a claim whose judging did not finish: its miner need not answer again
         self.sent = False                    # whether the chain took the last round's weights
         self.rounds: list[list] = []         # [block, weights] each time the weights changed, oldest first
         self.evidence = self.state.with_suffix(".evidence.json")   # what `crucible subnet check` reads
-        if self.state.is_file():
-            s = json.loads(self.state.read_text(encoding="utf-8"))
+        s = self._saved()
+        if s:
             self.settled = s.get("settled", {})      # a file from before this format: judge everything again
             self.last, self.tried, self.before = s.get("last", {}), s.get("tried", {}), s.get("before", {})
             self.seen, self.since, self.specs = s.get("seen", {}), s.get("since"), s.get("specs", {})
-            self.rounds = s.get("rounds", [])
+            self.rounds, self.pending = s.get("rounds", []), s.get("pending", {})
             if s.get("rules") != RULES:      # judged by other rules: again
                 self.settled, self.specs = {}, {}
 
+    def _saved(self) -> dict:
+        """The state of the last run, or nothing. A file cut short by a crash is put aside: what decides pay is on chain, and a
+        validator that starts anew sets no weights until it has tried every commitment again."""
+        try:
+            s = json.loads(self.state.read_text(encoding="utf-8"))
+            if isinstance(s, dict) and all(isinstance(s.get(k, {}), dict) for k in ("settled", "before", "last", "tried", "seen", "specs", "pending")) \
+                    and isinstance(s.get("rounds", []), list) and isinstance(s.get("since"), int | None):
+                return s
+        except FileNotFoundError:
+            return {}
+        except (ValueError, RecursionError):
+            pass
+        aside = self.state.with_suffix(".broken")
+        self.state.replace(aside)
+        print(f"{self.state} could not be read. It is now {aside.name}, and every commitment is judged again", flush=True)
+        return {}
+
     def _save(self) -> None:
         self._write(self.state, {"settled": self.settled, "before": self.before, "last": self.last, "tried": self.tried,
-                                 "seen": self.seen, "since": self.since, "specs": self.specs, "rounds": self.rounds,
-                                 "rules": RULES})
+                                 "seen": self.seen, "since": self.since, "specs": self.specs, "pending": self.pending,
+                                 "rounds": self.rounds, "rules": RULES})
 
     @staticmethod
     def _write(path: Path, data: dict) -> None:
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
+        with tmp.open("w", encoding="utf-8") as f:
+            f.write(json.dumps(data))
+            f.flush()
+            os.fsync(f.fileno())    # on the disk before it takes the old file's place
         tmp.replace(path)
 
-    def _read_peers(self) -> None:
-        """Specs other validators were given. Each is checked against the hash on chain before it is used."""
-        self.shared = {}
+    def _read_peers(self, wanted: Collection[str]) -> None:
+        """Specs that need no answer from a miner: those still pending here and those other validators were given. Each is checked
+        against the hash on chain before it is used. Only `wanted` claims are kept."""
+        self.shared = {name: [held] for name, held in self.pending.items()}
         for path in self.peers:
             try:
                 with path.open("rb") as f:
@@ -169,7 +212,7 @@ class Validator:
                 if len(raw) > MAX_PEER:
                     continue
                 for name, claim in json.loads(raw)["claims"].items():
-                    if isinstance(claim, dict):
+                    if name in wanted and isinstance(claim, dict):
                         self.shared.setdefault(name, []).append(claim)     # every peer's, so a bad one hides nothing
             except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 continue    # missing, half copied or not evidence
@@ -221,10 +264,16 @@ class Validator:
             if opened is None:
                 continue
             target, spec, nonce = opened
-            self.specs[name] = {"spec": canonical(spec).decode(), "nonce": nonce.hex()}
+            held = {"spec": canonical(spec).decode(), "nonce": nonce.hex()}
             start = time.monotonic()
-            self.settled[name] = findings_of(target, spec, seeds)
-            del self.tried[name]
+            try:
+                self.settled[name] = (self.judging or findings_of)(target, spec, seeds)
+            except Unjudged:
+                self.pending[name] = held       # it stays tried but not settled, so it gets another turn
+            else:
+                self.specs[name] = held
+                self.pending.pop(name, None)
+                del self.tried[name]
             worked += time.monotonic() - start
             if worked >= DEADLINE:
                 break
@@ -247,7 +296,6 @@ class Validator:
             self.since = now
         claims = []     # (uid, hotkey, block, hash)
         self.read.clear()
-        self._read_peers()
         shown: set[str] = set()
         try:
             for uid, hotkey, block, text in self.chain.commitments(now):
@@ -257,12 +305,14 @@ class Validator:
             self._save()    # nodes limit reads of old blocks: keep what was read, so the next round gets further
             raise
         names = {f"{hotkey}:{block}:{digest}": (uid, hotkey, block) for uid, hotkey, block, digest in claims}
+        self._read_peers(names.keys() - self.settled.keys())
         # What is known about a hotkey that left is kept for a while: if it returns, nobody waits for it again.
         self.seen = {h: b for h, b in self.seen.items() if b >= now - WINDOW} | dict.fromkeys(shown, now)
         away = self.seen.keys() - shown
         self.settled = {k: v for k, v in self.settled.items() if k in names or k.split(":")[0] in away}
         self.tried = {k: v for k, v in self.tried.items() if k in names or k.split(":")[0] in away}
         self.specs = {k: v for k, v in self.specs.items() if k in self.settled}
+        self.pending = {k: v for k, v in self.pending.items() if k in self.tried}
         self.last = {h: b for h, b in self.last.items() if h in self.seen}
         self.before = {k: v for k, v in self.before.items() if k.split(":")[0] in away or k in self.read}
         # Hotkeys take turns, longest since their last try first, a fixed time each, so neither miners that never

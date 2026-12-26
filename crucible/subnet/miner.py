@@ -8,12 +8,17 @@ from __future__ import annotations
 
 import json
 import secrets
+import socket
+import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .protocol import DELAY, HASH_RE, commit_text, history
 from .spec import NONCE_BYTES, Limits, commitment, parse_spec
+
+MAX_OPEN = 256      # connections at once; one more closes the oldest
+IDLE = 10.0         # seconds a connection may say nothing
 
 
 def prepare(folder: str | Path, spec_text: str, hotkey: str, limits: Limits) -> str:
@@ -44,11 +49,46 @@ def on_chain(chain, hotkey: str, known: dict) -> Iterator[str]:
             yield digest
 
 
+class _Server(ThreadingHTTPServer):
+    """When it is full, the oldest connection makes room. A validator's request is done in moments, so the oldest one is idle. Refusing
+    the newest instead would let anyone hold every place and make this miner look silent."""
+    daemon_threads = True
+    request_queue_size = 128
+
+    def server_activate(self):
+        self.open: dict[socket.socket, None] = {}       # oldest first
+        self.lock = threading.Lock()
+        super().server_activate()
+
+    def process_request(self, request, client_address):
+        with self.lock:
+            self.open[request] = None
+            if len(self.open) > MAX_OPEN:
+                oldest = next(iter(self.open))
+                del self.open[oldest]
+                try:
+                    oldest.shutdown(socket.SHUT_RDWR)       # its thread wakes up and closes it
+                except OSError:
+                    pass
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request):
+        with self.lock:
+            self.open.pop(request, None)
+        super().shutdown_request(request)
+
+    def handle_error(self, request, client_address):
+        pass        # a client that hung up
+
+
 def make_server(folder: str | Path, host: str, port: int, released: set[str] | None = None) -> ThreadingHTTPServer:
     """Serve the folder's specs; with `released`, only the hashes in it, which the caller may add to at any time."""
     root = Path(folder)
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = IDLE
+        server_version, sys_version = "crucible", ""
+
         def do_GET(self):  # noqa: N802
             name = self.path.removeprefix("/spec/")
             path = root / f"{name}.json"
@@ -66,4 +106,4 @@ def make_server(folder: str | Path, host: str, port: int, released: set[str] | N
         def log_message(self, *args):
             pass
 
-    return ThreadingHTTPServer((host, port), Handler)
+    return _Server((host, port), Handler)

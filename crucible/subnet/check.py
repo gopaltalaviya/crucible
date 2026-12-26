@@ -11,19 +11,25 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 
+from .isolate import checked
+from .judge import Unjudged
 from .protocol import DELAY, RULES, commit_text, history
 from .spec import commitment, parse_spec
 from .targets import Target
-from .validator import fetch, findings_of, payout
+from .validator import Judging, fetch, findings_of, payout
 from .verify import seeds_from
 
 VERSION = 1
 CLOSE = 1e-5            # two computations of the same number, on two machines
 MAX_AGE = 1200          # blocks (four hours): older evidence says nothing about the weights set now
+CLAIM_RE = re.compile(r"[!-9;-~]{1,64}:(0|[1-9][0-9]{0,9}):[0-9a-f]{64}")     # hotkey:block:hash
+LEFT_READS = 1000        # claims of hotkeys that left which are looked up, at most: each is one question to the node
 CLOSE_ON_CHAIN = 1e-3   # the chain rounds each weight to 1 in 65,535
 
 
@@ -55,8 +61,11 @@ def _shape(e) -> str | None:
     try:
         if not all(math.isfinite(float(w)) for _, w in [(int(u), w) for u, w in e["weights"].items()]):
             return "a weight is not a number"
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return "the weights are not numbers per uid"
+    for name in e["claims"]:
+        if not CLAIM_RE.fullmatch(name) or int(name.split(":")[1]) > e["block"]:
+            return f"a claim is not named hotkey:block:hash, with a block up to the evidence's: {name[:150]}"
     return None
 
 
@@ -64,7 +73,7 @@ def _listed(e: dict) -> list[tuple[int, dict[int, float]]] | None:
     """The validator's own list of the weights it set, oldest first, or None when it is broken or does not end with those it published."""
     try:
         rounds = [(int(at), {int(u): float(w) for u, w in row.items()}) for at, row in e["rounds"]]
-    except (KeyError, TypeError, ValueError, AttributeError):
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
         return None
     blocks = [at for at, _ in rounds]
     good = rounds and blocks == sorted(set(blocks)) and blocks[-1] <= e["block"] and _same(
@@ -102,8 +111,19 @@ def _open(chain, targets: dict[str, Target], uid: int, hotkey: str, digest: str,
         return None
 
 
+def _bound(targets: dict[str, Target], name: str, claim) -> tuple[Target, dict] | None:
+    """The target and spec a claim publishes, when they are what its commitment holds."""
+    try:
+        target = targets[json.loads(claim["spec"])["target"]]
+        spec = parse_spec(claim["spec"], target.limits)
+        same = commitment(spec, name.partition(":")[0], bytes.fromhex(claim["nonce"])) == name.rpartition(":")[2]
+    except Exception:
+        return None
+    return (target, spec) if same else None
+
+
 def check(chain, targets: dict[str, Target], evidence, *, cap: float, burn_uid: int, on_chain: dict[int, float] | None = None,
-          lag: int = 0, allow_private: bool = False, max_age: int = MAX_AGE) -> list[Row]:
+          lag: int = 0, allow_private: bool = False, max_age: int = MAX_AGE, judging: Judging | None = None) -> list[Row]:
     """`on_chain` is the validator's row on chain; `lag` is how many blocks commit-reveal may keep a newer one hidden."""
     wrong = _shape(evidence)
     if wrong:
@@ -128,29 +148,53 @@ def check(chain, targets: dict[str, Target], evidence, *, cap: float, burn_uid: 
         shown.add(hotkey)
         for b, digest in history(block, text, partial(lambda h, at: chain.commitment(h, at - 1), hotkey)):
             names[f"{hotkey}:{b}:{digest}"] = (uid, hotkey, b)
-    for name in claims.keys() - names.keys():       # a hotkey that left the subnet still counts as first finder
-        hotkey, _, rest = name.partition(":")
-        at, _, digest = rest.partition(":")
-        if hotkey not in shown and at.isdecimal() and chain.commitment(hotkey, int(at)) == (int(at), commit_text(digest)):
-            names[name] = (None, hotkey, int(at))
+    # A hotkey that left the subnet still counts as first finder. Only the evidence names it, so it may be invented, and the node
+    # may have no answer for it. That must not end the check: it would hide everything else that is wrong.
+    unread: dict[str, tuple[int | None, str, int]] = {}
+    left = sorted((n for n in claims.keys() - names.keys() if n.partition(":")[0] not in shown), key=lambda n: (claims[n] is None, n))
+    for i, name in enumerate(left):      # those with a verdict first: only they can change the weights
+        hotkey, at, digest = name.split(":")
+        entry = (None, hotkey, int(at))
+        if i >= LEFT_READS:
+            unread[name] = entry
+            continue
+        try:
+            if chain.commitment(hotkey, int(at)) == (int(at), commit_text(digest)):
+                names[name] = entry
+        except Exception as e:
+            unread[name] = entry
+            rows.append(Row("unproven", f"{name}: this hotkey is not on the subnet now, and the chain could not be read for it: {e}"))
+    if len(left) > LEFT_READS:
+        rows.append(Row("unproven", f"{len(left) - LEFT_READS} more claims of hotkeys that are not on the subnet now were not looked up"))
     settled, tried = {}, set()
     for name, claim in claims.items():
+        if name in unread:
+            continue
         if name not in names:
             rows.append(Row("problem", f"{name}: the chain shows no such commitment"))
         elif claim is None:
             tried.add(name)
         else:
             _, hotkey, block = names[name]
-            try:
-                target = targets[json.loads(claim["spec"])["target"]]
-                spec = parse_spec(claim["spec"], target.limits)
-                bound = commitment(spec, hotkey, bytes.fromhex(claim["nonce"])) == name.rpartition(":")[2]
-            except Exception:
-                bound = False
-            if not bound:
+            bound = _bound(targets, name, claim)
+            if bound is None:
                 rows.append(Row("problem", f"{name}: the published spec is not the one committed"))
                 continue
-            found = findings_of(target, spec, seeds_from(chain.block_hash(block + DELAY)))
+            target, spec = bound
+            if block + DELAY > now:
+                rows.append(Row("problem", f"{name}: the validator published a verdict before its seeds existed"))
+                continue
+            seeds = seeds_from(chain.block_hash(block + DELAY))
+            try:
+                found = (judging or findings_of)(target, spec, seeds)
+            except Unjudged as e:
+                rows.append(Row("unproven", f"{name}: could not be replayed here: {e}. The weights below are worked out from "
+                                            "what the validator published for it"))
+                try:        # the weights must follow from what the validator published, even if that cannot be confirmed
+                    settled[name] = checked(claim.get("findings"), target, spec)
+                except Unjudged as wrong_claim:
+                    rows.append(Row("problem", f"{name}: the validator published {claim.get('findings')}: {wrong_claim}"))
+                continue
             if _same_findings(found, claim.get("findings")):
                 rows.append(Row("ok", f"{name}: replayed, {len(found)} finding{'' if len(found) == 1 else 's'}"))
             else:
@@ -164,14 +208,27 @@ def check(chain, targets: dict[str, Target], evidence, *, cap: float, burn_uid: 
             rows.append(Row("unproven", f"{name}: this hotkey left the subnet and the validator does not know its spec. If it "
                                         "found something first, a later finder may be paid for it"))
             continue
-        said = "the validator says this miner was silent" if name in claims else "the validator had not judged this yet"
+        said = "the validator has no verdict: the miner was silent or judging did not finish" if name in claims else "the validator had not judged this yet"
         uid = today.get(hotkey)
         now_open = None if uid is None else _open(chain, targets, uid, hotkey, name.rpartition(":")[2], allow_private)
         rows.append(Row("unproven", f"{name}: {said}; " + (
             "the miner does not answer now either" if now_open is None else "the miner answers now, so ask the validator why")))
     expected, _ = payout(names, settled, tried, now, cap, burn_uid)
     published = {int(u): float(w) for u, w in evidence["weights"].items()}
-    if _same(expected, published, CLOSE):
+    # The same with the findings the validator published for claims the chain could not be read for. When only these explain
+    # the weights, the validator is neither confirmed nor caught.
+    assumed = {}
+    for name in unread:
+        bound = _bound(targets, name, claims[name])
+        if bound is not None:
+            with suppress(Unjudged):        # findings this spec cannot have explain nothing
+                assumed[name] = checked(claims[name].get("findings"), *bound)
+    with_unread, _ = payout({**names, **unread}, {**settled, **assumed}, tried, now, cap, burn_uid)
+    if assumed and not _same(expected, published, CLOSE) and _same(with_unread, published, CLOSE):
+        names, settled, expected = {**names, **unread}, {**settled, **assumed}, with_unread
+        rows.append(Row("unproven", f"weights: they follow only if {len(assumed)} finding{'' if len(assumed) == 1 else 's'} of hotkeys that "
+                                    "left, which the chain could not be read for, are real. Use an archive node to settle this"))
+    elif _same(expected, published, CLOSE):
         rows.append(Row("ok", f"weights: recomputed and equal ({len(published)} uids)"))
     else:
         rows.append(Row("problem", f"weights: the rules give {expected}, the validator published {published}"))
@@ -191,7 +248,8 @@ def check(chain, targets: dict[str, Target], evidence, *, cap: float, burn_uid: 
 def report(rows: list[Row]) -> int:
     """Print the rows. 0 when everything was replayed and equal, 1 when something is wrong, 3 when something is unproven."""
     for r in rows:
-        print(f"{r.level:<9} {r.text}")
+        # part of the text is the validator's: no escape codes, no line breaks that would look like another row
+        print(f"{r.level:<9} " + "".join(c if c.isprintable() else f"<{ord(c):x}>" for c in r.text))
     bad, open_ = (sum(r.level == level for r in rows) for level in ("problem", "unproven"))
     print(f"{bad} wrong, {open_} unproven, {len(rows) - bad - open_} ok")
     return 1 if bad else 3 if open_ else 0

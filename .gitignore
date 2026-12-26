@@ -25,3 +25,10 @@ GEMINI.md
 .superset/
 .mcp.json
 .github/copilot-instructions.md
+
+# secrets and wallets never belong here
+.env
+.env.*
+*.env
+wallets/
+.bittensor/
