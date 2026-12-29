@@ -68,7 +68,7 @@ class LiveTest(unittest.TestCase):
         def slow(url):
             started.set()
             release.wait(10)
-        with mock.patch.object(live, "FRESH", 0.0), mock.patch.object(live, "_read", slow), mock.patch.dict("os.environ", {"CRUCIBLE_LIVE_URL": self.url}):
+        with mock.patch.object(live, "FRESH", -1.0), mock.patch.object(live, "_read", slow), mock.patch.dict("os.environ", {"CRUCIBLE_LIVE_URL": self.url}):
             def first():
                 with self.assertRaises(BadRequest):
                     live.live_payload()
