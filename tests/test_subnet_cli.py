@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from crucible.cli import main
-from crucible.subnet import cli
+from crucible.subnet import cli, selfaudit
 from crucible.subnet.judge import Unjudged
 from crucible.subnet.protocol import parse_commit
 from crucible.subnet.spec import Limits, SpecError, parse_spec
@@ -61,6 +61,13 @@ class SubnetCliTest(unittest.TestCase):
             code, _ = out(["subnet", "prepare", str(spec), "--hotkey", "default", "--specs", d,
                            "--target", f"weak={ROOT / 'weak_subnet'}"])
             self.assertEqual(code, 2)
+
+
+class FromAnotherFolder(unittest.TestCase):
+    def test_the_selfaudit_finds_its_targets(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.chdir(d):
+            for name in ("weak", "hardened", "guarded"):
+                self.assertTrue((selfaudit.EXAMPLES / f"{name}_subnet" / "scenario.toml").is_file(), name)
 
 
 class Apart(unittest.TestCase):

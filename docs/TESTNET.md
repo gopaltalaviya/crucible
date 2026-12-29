@@ -12,7 +12,7 @@ chat. The machines that run miners and validators need the hotkeys only, so keep
 ```sh
 git clone https://github.com/gopaltalaviya/crucible && cd crucible
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[chain]" bittensor-cli
+pip install -e ".[chain]"    # brings btcli with it
 export BT_NETWORK=test        # btcli then uses testnet, never the main network
 crucible subnet selfaudit     # needs no chain: the reward rules hold on this machine
 ```

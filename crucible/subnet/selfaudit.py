@@ -19,7 +19,7 @@ from .validator import BUDGET, Validator
 
 CAP = 100.0      # far above any score here, so a weight is a score and shares can be compared
 FINDER, OTHER, THIRD = "finder", "mallory", "mallory2"
-EXAMPLES = Path("examples")
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"      # beside the package, from whatever folder the command runs
 
 COPY = [{"name": "a", "kind": "output_copier"}]
 HELPER = {"name": "h", "kind": "colluder", "stake": 2000, "targets": ["a"]}
