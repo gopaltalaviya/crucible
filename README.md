@@ -2,6 +2,8 @@
 
 **Attack your subnet's incentive mechanism before the miners do.**
 
+**[Open the web app](https://crucible-115456848943.asia-south1.run.app)**: judge an attack, test a reward rule and watch the live subnet. Nothing to install.
+
 **Live on Bittensor testnet as subnet 814.** [See who it pays and check its validators](#on-testnet-subnet-814), without a wallet, or
 [mine on it](docs/MINE.md).
 

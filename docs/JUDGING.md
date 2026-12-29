@@ -3,6 +3,8 @@
 Crucible is a subnet that pays miners to find attacks on incentive mechanisms. Each part below gives the claim, how to check it, and its limit.
 No wallet, chain or key is needed unless a line says so.
 
+**Start with the [web app](https://crucible-115456848943.asia-south1.run.app).** It has the judge, the tools for subnet owners and the live subnet, with nothing to install.
+
 **The subnet is live on Bittensor testnet: NetUID 814.** Its state is at `http://8.231.93.211:8094/status.json`. To replay a validator's evidence against the
 chain (Linux or WSL, after `pip install -e ".[chain]"`, still no wallet):
 
