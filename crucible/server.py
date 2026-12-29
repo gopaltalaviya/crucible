@@ -369,7 +369,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.close_connection:
             self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _json(self, status: int, data) -> None:
         self._send(status, data.encode() if isinstance(data, str) else json.dumps(data).encode(),
@@ -407,17 +408,22 @@ class Handler(BaseHTTPRequestHandler):
         port = self.server.server_port   # set by HTTPServer.server_bind
         return {f"127.0.0.1:{port}", f"localhost:{port}"}
 
+    def _host_allowed(self) -> bool:
+        return self.headers.get("Host", "") in self._allowed_hosts()
+
+    def _origin_allowed(self, origin: str) -> bool:
+        return origin in {f"http://{h}" for h in self._allowed_hosts()}
+
     def _guard(self) -> bool:
         parts = self.requestline.split(" ")
         if len(parts) != 3 or parts[1] != self.path:  # the stdlib rewrites '//x' to '/x'; match the raw path
             self._error(404, "not found")
             return False
-        hosts = self._allowed_hosts()
-        if self.headers.get("Host", "") not in hosts:
+        if not self._host_allowed():
             self._error(403, "bad Host header")
             return False
         origin = self.headers.get("Origin")
-        if origin is not None and origin not in {f"http://{h}" for h in hosts}:
+        if origin is not None and not self._origin_allowed(origin):
             self._error(403, "cross-origin request refused")
             return False
         # Opening the page from a link elsewhere is a cross-site navigation and harmless; the API is not.
@@ -453,7 +459,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(500, "internal error")
         if self.path == "/api/run" or self.path in POSTS:
             return self._refuse_method()
-        entry = STATIC.get(self.path)
+        entry = STATIC.get(self.path.partition("?")[0])    # a shared link may carry ?utm_source=...
         if entry is None:
             return self._error(404, "not found")
         self._send(200, (WEB / entry[0]).read_bytes(), entry[1])

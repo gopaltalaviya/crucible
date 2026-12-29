@@ -2,6 +2,9 @@
 
 **Attack your subnet's incentive mechanism before the miners do.**
 
+**Live on Bittensor testnet as subnet 814.** [See who it pays and check its validators](#on-testnet-subnet-814), without a wallet, or
+[mine on it](docs/MINE.md).
+
 Judging this project? [docs/JUDGING.md](docs/JUDGING.md) lists each claim, how to check it, and its limit.
 
 Crucible is a red-team subnet for Bittensor: miners are paid to find attacks on incentive mechanisms, and validators
@@ -87,6 +90,16 @@ command to copy. The chain results on the page are recorded figures; the page do
 It listens on 127.0.0.1 only, checks Host and Origin, accepts only JSON POSTs with a fixed set of bounded
 settings and listed choices, and never loads a scenario path from a request (scenarios run their scoring
 code). Run it from a source checkout; the examples are not part of the installed package.
+
+`crucible serve` never listens on a public address. To host the page, use the `Dockerfile`, which runs `python -m crucible.hosted` behind a
+proxy that ends https. It has the same checks and limits, and answers only to the host names you give it:
+
+```sh
+docker build -t crucible-web .
+docker run -p 127.0.0.1:8080:8080 -e CRUCIBLE_HOSTS=<public host name> -e CRUCIBLE_LIVE_URL=http://<host>:8094 crucible-web
+```
+
+`CRUCIBLE_LIVE_URL` is optional: it shows a running subnet's state.
 
 ## In CI
 
@@ -657,6 +670,30 @@ that needs them gets no verdicts.
 These are limits, not a sandbox. The code can still read files that the user running the validator can read, and use the network.
 Read a target's scoring file before you add it, run the validator as a user of its own and not as root, and keep coldkeys off that machine.
 
+### On testnet: subnet 814
+
+Subnet 814 has run on Bittensor testnet since 29 December 2026, with three miners and three validators. A finder and a copier committed the same attack, the
+copier seven blocks later. A ring of fake miners committed another one. Two validators run the code above. The third lies: it puts all its weight on the copier.
+
+| Read from the chain on 29 December 2026 | Finder | Ring | Copier | Burned |
+|---|---|---|---|---|
+| Weights of `val1` (uid 4) | 32.5% | 34.8% | 0% | 32.7% |
+| Weights of `val2` (uid 5) | 32.5% | 34.8% | 0% | 32.7% |
+| Weights of the liar (uid 6) | 0% | 0% | 100% | 0% |
+
+Check them yourself. It needs `pip install -e ".[chain]"` on Linux or WSL, and no wallet:
+
+```sh
+crucible subnet check http://8.231.93.211:8094/evidence/val1.json --netuid 814 --validator 4    # the honest one: 0 wrong
+crucible subnet check http://8.231.93.211:8094/evidence/val1.json --netuid 814 --validator 6    # the liar's weights against the same evidence: a problem
+```
+
+The liar publishes no evidence of its own, so the second command holds its weights against what `val1` published. `http://8.231.93.211:8094/status.json` shows the
+subnet's state in a browser, and `CRUCIBLE_LIVE_URL=http://8.231.93.211:8094 crucible serve` shows it as a page.
+
+Limits: we run all six neurons ourselves, on one machine, and the liar holds about 5% of the stake that `val1`, `val2` and the liar have together. A new subnet pays no
+miner for its first 5000 blocks when its owner's hotkey outweighs the validators, as it does here, so this table shows weights and not pay.
+
 ### On a local chain, with a validator that lies
 
 `tests/test_subnet_live.py` runs the whole subnet on a local development chain: miners commit and serve their specs, and validators
@@ -739,7 +776,7 @@ Not covered: validators who copy weights or collude on this subnet, an owner who
 that serves its spec to some validators and a bad reply to others.
 
 Miners and validators need the SDK (`pip install -e ".[chain]"`) on Linux or WSL2. Results reproduce in
-simulation. Agreement between many validators has not been tested on a live network yet.
+simulation. On testnet two honest validators agree, both run by us. Agreement between many independent validators has not been tested.
 
 ## Licence
 

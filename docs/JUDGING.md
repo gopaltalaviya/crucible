@@ -3,6 +3,16 @@
 Crucible is a subnet that pays miners to find attacks on incentive mechanisms. Each part below gives the claim, how to check it, and its limit.
 No wallet, chain or key is needed unless a line says so.
 
+**The subnet is live on Bittensor testnet: NetUID 814.** Its state is at `http://8.231.93.211:8094/status.json`. To replay a validator's evidence against the
+chain (Linux or WSL, after `pip install -e ".[chain]"`, still no wallet):
+
+```sh
+crucible subnet check http://8.231.93.211:8094/evidence/val1.json --netuid 814 --validator 4    # honest: 0 wrong
+crucible subnet check http://8.231.93.211:8094/evidence/val1.json --netuid 814 --validator 6    # a validator that lies: a problem
+```
+
+The rest runs on any system:
+
 ```sh
 git clone https://github.com/gopaltalaviya/crucible && cd crucible && pip install -e .
 crucible subnet selfaudit                                   # 18 attacks on our own reward rules
@@ -21,12 +31,13 @@ crucible serve                                              # then open "Judge a
 | Nothing found, nothing paid | `crucible subnet selfaudit`: junk burns everything | |
 
 The rules in full, and every known limit: [README, "The red-team subnet"](../README.md#the-red-team-subnet).
-To run it yourself on testnet: [TESTNET.md](TESTNET.md).
+To mine on subnet 814: [MINE.md](MINE.md). To run a subnet of your own: [TESTNET.md](TESTNET.md).
 
 ## Technical execution
 
 | Claim | Check it | Limit |
 |---|---|---|
+| It runs on public testnet, and two honest validators set the same weights | [Subnet 814](../README.md#on-testnet-subnet-814) and the two commands above | We run all six neurons ourselves |
 | The whole subnet runs on a chain: commit, serve, judge, set weights | [Recorded results](../README.md#on-a-local-chain-with-a-validator-that-lies); the command below them repeats the run (needs Docker and Linux or WSL) | A local development chain |
 | A lying validator with 45% of the stake earns nothing and is caught | Same results | A majority would decide the consensus |
 | Anyone can replay a validator's work | `crucible subnet check` | What only the validator saw is reported as unproven, never as ok |
@@ -52,4 +63,4 @@ To run it yourself on testnet: [TESTNET.md](TESTNET.md).
 
 - Searching is done by miners, off chain. A validator replays one spec per commitment, at most four groups, on fifteen seeds.
 - At most 32 commitments per hotkey count, hotkeys take turns, eight per round, and each turn has a deadline and a size cap, so the work per round is bounded.
-- Limit: agreement among many validators has not been tested on a live network.
+- Limit: on testnet two honest validators agree, both ours. Agreement among many independent ones has not been tested.

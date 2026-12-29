@@ -1,8 +1,8 @@
 # Run the subnet on testnet
 
 One subnet with three miners and three validators, one of which lies. The commands need Linux, or Ubuntu on WSL, and about 10 test TAO. Prices move, and
-`btcli` shows each one before it spends anything. This guide has not been run from start to end on testnet yet; [the same
-subnet on a local chain](../README.md#on-a-local-chain-with-a-validator-that-lies) has.
+`btcli` shows each one before it spends anything. [Subnet 814](../README.md#on-testnet-subnet-814) was set up this way
+on 29 December 2026, with the miners and validators as services. To join a subnet that already runs, read [MINE.md](MINE.md).
 
 **Keys.** Make new wallets for this and use them for nothing else. `wallet create` prints recovery words: write them on paper, never in a file or a
 chat. The machines that run miners and validators need the hotkeys only, so keep the coldkey somewhere else.
