@@ -166,7 +166,7 @@ def epoch(weights: np.ndarray, stake: np.ndarray, prev_bonds: np.ndarray | None,
         dividends = _normalise(bonds @ incentive)
     miner_emission = (1 - params.validator_share) * incentive
     validator_emission = params.validator_share * dividends
-    if incentive.sum() + dividends.sum() <= _EPS:
+    if float(incentive.sum()) + float(dividends.sum()) <= _EPS:
         # Nobody earned anything (no weights): the chain pays the whole emission to validators by stake
         # (subtensor run_epoch.rs, "If emission is zero, replace emission with normalized stake").
         miner_emission, validator_emission = np.zeros_like(incentive), s.copy()

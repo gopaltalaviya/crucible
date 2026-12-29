@@ -83,6 +83,84 @@
     return data;
   }
 
+  // ---- the running subnet ----------------------------------------------------------------------------
+  // Read once a minute while the section is on screen. Every value is written as text, never as markup.
+  const LIVE = { every: 60, old: 600, behind: 300 };
+  const FOUND = { finding: 'A new attack that works', known: 'An attack found before', contained: 'Nothing that works', 'no answer': 'No answer yet' };
+  const pct = (x) => `${(100 * x).toFixed(1)}%`;
+  function row(cells) {
+    const tr = document.createElement('tr');
+    cells.forEach(([text, cls], i) => {
+      const cell = document.createElement(i ? 'td' : 'th');
+      if (!i) cell.scope = 'row';
+      if (cls) cell.className = cls;
+      cell.textContent = text;
+      tr.append(cell);
+    });
+    return tr;
+  }
+  function liveSay(text, cls) {
+    const node = $('live-state');
+    if (node.textContent !== text) node.textContent = text;     // unchanged text is not read out again
+    node.className = `live-state ${cls || ''}`;
+  }
+  function drawLive(s) {
+    const age = s.age;
+    const where = `Subnet ${s.netuid} on ${s.network === 'test' ? 'testnet' : s.network}, block ${s.block.toLocaleString('en-US')}`;
+    if (age > LIVE.old) liveSay(`Out of date: last read ${Math.round(age / 60)} minutes ago. ${where}.`, 'poor');
+    else liveSay(`Live. ${where}.`, 'good');
+    const claims = s.validators.flatMap((v) => v.claims);
+    const paid = s.neurons.some((n) => n.incentive > 0);
+    const name = (n) => (n.label ? n.label[0].toUpperCase() + n.label.slice(1) : `Uid ${n.uid}`);
+    const committed = new Map();
+    claims.forEach((c) => committed.set(c.hotkey, Math.min(c.block, committed.get(c.hotkey) || Infinity)));
+    const miners = s.neurons.filter((n) => committed.has(n.hotkey)).sort((a, b) => committed.get(a.hotkey) - committed.get(b.hotkey));
+    $('live-miners').replaceChildren(...miners.map((n) => {
+      // What each validator says of this miner's best attack. They are named when they do not agree.
+      const each = s.validators.map((v) => [v.name, ['finding', 'known', 'contained', 'no answer'].find((state) => v.claims.some((c) => c.hotkey === n.hotkey && c.state === state)) || 'no answer']);
+      const same = each.every(([, state]) => state === each[0][1]);
+      const said = same ? FOUND[each[0][1]] : each.map(([who, state]) => `${who}: ${FOUND[state].toLowerCase()}`).join('; ');
+      const given = [...new Set(s.validators.map((v) => pct(v.weights[n.uid] || 0)))];
+      const some = given.some((g) => g !== '0.0%');
+      return row([[name(n)], [committed.get(n.hotkey).toLocaleString('en-US')], [said],
+        [given.join(' and '), some ? 'good' : 'poor'], [paid ? pct(n.incentive) : 'Not yet', paid ? (n.incentive > 0 ? 'good' : 'poor') : '']]);
+    }));
+    const known = new Set(s.validators.map((v) => v.name));
+    const judges = s.neurons.filter((n) => known.has(n.label) || n.permit || Object.keys(n.weights).length).filter((n) => n.uid !== s.burn_uid && !committed.has(n.hotkey));
+    const label = new Map(s.neurons.map((n) => [String(n.uid), n.uid === s.burn_uid ? 'burned' : name(n)]));
+    $('live-validators').replaceChildren(...judges.map((n) => {
+      const shown = Object.entries(n.weights).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]).map(([u, w]) => `${label.get(u) || `Uid ${u}`} ${pct(w)}`);
+      return row([[name(n)], [pct(n.stake)], [shown.length ? shown.join(', ') : 'Still hidden'], [paid ? pct(n.dividends) : 'Not yet', paid ? (n.dividends > 0 ? 'good' : 'poor') : '']]);
+    }));
+    const behind = s.validators.filter((v) => s.block - v.block > LIVE.behind).map((v) => `${v.name}'s evidence is ${s.block - v.block} blocks old. `).join('');
+    $('live-note').textContent = behind + (paid
+      ? 'The chain keeps new weights hidden for about an epoch, so pay follows a change with a delay. Weight that no miner earned is burned.'
+      : 'Nobody has been paid yet. New weights stay hidden for about an epoch, and on a new subnet the owner\'s stake can outweigh the validators for the first 5000 blocks. Weight that no miner earned is burned.');
+    const v = s.validators[0];
+    const n = v && s.neurons.find((x) => x.label === v.name);
+    $('live-cmd').textContent = v ? `$ crucible subnet check ${s.source}/evidence/${v.name}.json --network ${s.network} --netuid ${s.netuid}${n ? ` --validator ${n.uid}` : ''}` : '';
+    $('live-body').hidden = false;
+  }
+  let liveTimer = 0;
+  let liveBusy = false;
+  async function readLive() {
+    if (liveBusy) return;
+    liveBusy = true;
+    try {
+      drawLive(await api('/api/live'));
+    } catch (e) {
+      $('live-body').hidden = true;
+      liveSay(/not connected/.test(e.message) ? 'Not connected: this copy of the page does not follow a running subnet. The recorded results are below.'
+        : 'The subnet’s server did not answer. Trying again in a minute; the recorded results are below.', '');
+    } finally { liveBusy = false; }
+  }
+  new IntersectionObserver(([e]) => {
+    clearInterval(liveTimer);
+    if (!e.isIntersecting) return;
+    readLive();
+    liveTimer = setInterval(() => { if (!document.hidden) readLive(); }, LIVE.every * 1000);
+  }, { rootMargin: '300px' }).observe($('live'));
+
   // ---- hero scene: three miners commit, the validators replay, the first finder is paid --------------
   // One timeline moves one packet. It waits while the hero is off screen or the tab is hidden.
   const SCENE = [
@@ -1230,6 +1308,7 @@
     ['Go to Simulator', () => go('simulate')],
     ['Go to Attacks', () => go('threats')],
     ['Go to Attacks on our own rules', () => go('self')],
+    ['Go to the live subnet', () => go('live')],
     ['Go to Proof on a chain', () => go('chain')],
     ['Go to Start here', () => go('start')],
     ['Run the weak subnet', () => runExample('weak_subnet')],

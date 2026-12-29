@@ -1,6 +1,6 @@
 """Entry point for hosting the web app's API as a serverless function (Vercel's Python runtime).
 
-The page itself is static (crucible/web). This serves only GET /api/examples and the POST addresses
+The page itself is static (crucible/web). This serves only GET /api/examples, GET /api/live and the POST addresses
 the page calls, with the same checks as `crucible serve`."""
 
 import json
@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from crucible.live import live_payload  # noqa: E402
 from crucible.scenario import ScenarioError  # noqa: E402
 from crucible.server import HEADERS, MAX_BODY, POSTS, BadRequest, examples_payload, parse_run, run_example  # noqa: E402
 
@@ -30,10 +31,11 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 (the runtime looks for this
         self._send(status, json.dumps({"error": message}))
 
     def do_GET(self):  # noqa: N802
-        if self.path.split("?")[0] != "/api/examples":
+        path = self.path.split("?")[0]
+        if path not in ("/api/examples", "/api/live"):
             return self._error(404, "not found")
         try:
-            self._send(200, examples_payload())
+            self._send(200, examples_payload() if path == "/api/examples" else json.dumps(live_payload(), allow_nan=False))
         except BadRequest as e:
             self._error(e.status, str(e))
         except Exception:

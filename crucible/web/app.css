@@ -447,3 +447,9 @@ opacity:0;transform:scale(.6);transition:opacity .25s,transform .25s}
 @media (max-width:360px){
   .stage text{font-size:19px}
 }
+
+/* live subnet */
+.live-state{margin:0 0 16px;font-weight:600}
+.live-state.good{color:var(--ok)}.live-state.poor{color:var(--bad)}
+.live-gap{margin-top:16px}
+#live-note{margin:12px 0 24px}

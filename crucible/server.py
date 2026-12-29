@@ -23,6 +23,7 @@ from pathlib import Path
 
 from .agents import MINER_KINDS, VALIDATOR_KINDS
 from .breaking import SHARES, check_fix, price
+from .live import live_payload
 from .report import format_table, timeline, to_json, verdicts
 from .scenario import ScenarioError, load_scenario, override, override_all
 from .sim import run
@@ -439,6 +440,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/examples":
             try:
                 return self._json(200, examples_payload())
+            except BadRequest as e:
+                return self._error(e.status, str(e))
+            except Exception:
+                return self._error(500, "internal error")
+        if self.path == "/api/live":
+            try:
+                return self._json(200, live_payload())
             except BadRequest as e:
                 return self._error(e.status, str(e))
             except Exception:

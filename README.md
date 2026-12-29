@@ -630,6 +630,16 @@ Only the validator saw whether a miner answered it, so a miner it calls silent, 
 listed as unproven, with whether that miner answers now. So is a commitment of a hotkey that left, when the validator does not
 know its spec.
 
+So that others can do this, `crucible subnet publish --netuid <n> --evidence NAME=FILE` serves the evidence and the subnet's state on port 8094. It is
+read-only and needs no wallet. `check` also takes the address:
+
+```sh
+crucible subnet check http://<host>:8094/evidence/<name>.json --netuid <n>
+```
+
+The web page shows the same state when `CRUCIBLE_LIVE_URL=http://<host>:8094` is set where it is hosted. Everything there,
+the chain's figures included, is what the publisher says, which is why `check` reads the chain itself.
+
 Validators can share evidence files: `crucible subnet validator --peer other.evidence.json` takes specs from them when a miner
 is silent here or has left. Each spec is checked against the hash on chain and judged again, so a peer is not trusted.
 

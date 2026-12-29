@@ -19,7 +19,7 @@ EXAMPLES = Path(__file__).resolve().parents[2] / "examples"      # beside the pa
 DEFAULT_TARGETS = tuple(f"{name}={EXAMPLES / f'{name}_subnet'}" for name in ("weak", "hardened", "guarded", "ranked", "winner", "peer", "gate", "shared"))
 
 
-MAX_EVIDENCE = 64 << 20     # bytes: above what a full subnet of miners can fill in practice
+NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,40}")
 SS58_RE = re.compile(r"[1-9A-HJ-NP-Za-km-z]{47,48}")
 
 
@@ -144,12 +144,9 @@ def _can_judge(targets) -> bool:
 def cmd_check(args) -> int:
     from .btchain import BittensorChain
     from .check import check, report
+    from .publish import load_evidence
     try:
-        with open(args.evidence, "rb") as f:
-            raw = f.read(MAX_EVIDENCE + 1)
-        if len(raw) > MAX_EVIDENCE:
-            raise ValueError(f"larger than {MAX_EVIDENCE >> 20} MB")
-        evidence = json.loads(raw)
+        evidence = json.loads(load_evidence(args.evidence))
     except (OSError, ValueError, RecursionError) as e:
         print(f"crucible: cannot read {args.evidence}: {e}", file=sys.stderr)
         return 2
@@ -240,6 +237,41 @@ def cmd_validator(args) -> int:
     return run_rounds(v, args.interval, 1 if args.once else 0)
 
 
+def _evidence(text: str) -> tuple[str, Path]:
+    name, _, file = text.partition("=")
+    if not NAME_RE.fullmatch(name) or not file:
+        raise argparse.ArgumentTypeError("must be NAME=FILE, the name in letters, digits, - and _")
+    return name, Path(file)
+
+
+def _label(text: str) -> tuple[int, str]:
+    uid, _, name = text.partition("=")
+    if not (uid.isascii() and uid.isdecimal() and NAME_RE.fullmatch(name)):
+        raise argparse.ArgumentTypeError("must be UID=NAME, the name in letters, digits, - and _")
+    return int(uid), name
+
+
+def _seconds(text: str) -> int:
+    if not (text.isascii() and text.isdecimal() and 5 <= int(text) <= 300):       # the page calls a state of 10 minutes out of date
+        raise argparse.ArgumentTypeError("must be 5 to 300 seconds")
+    return int(text)
+
+
+def cmd_publish(args) -> int:
+    from .btchain import BittensorChain
+    from .publish import MAX_FILES, Board, make_server
+    if len(args.evidence) > MAX_FILES:
+        print(f"crucible: at most {MAX_FILES} evidence files", file=sys.stderr)
+        raise SystemExit(2)
+    board = Board(BittensorChain(args.network, args.netuid), args.network, args.netuid, dict(args.evidence), dict(args.label), args.burn_uid)
+    server = make_server(board, args.host, args.port)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print(f"publishing /status.json and {len(board.evidence)} evidence files on {args.host}:{server.server_address[1]}", flush=True)
+    while True:
+        board.refresh()
+        time.sleep(args.interval)
+
+
 def _node(p, wallet: bool = True):
     p.add_argument("--network", default="test")
     p.add_argument("--netuid", type=int, required=True)
@@ -289,14 +321,24 @@ def add_parser(sub) -> None:
     v.add_argument("--allow-private", action="store_true", help="accept miners on private addresses (local chains only)")
     k = s.add_parser("check", help="replay a validator's evidence file against the chain; needs no wallet")
     _node(k, wallet=False)
-    k.add_argument("evidence", help="the validator's .evidence.json file")
+    k.add_argument("evidence", help="the validator's .evidence.json file, or the http(s) address where it is published")
     k.add_argument("--validator", type=int, metavar="UID", help="also compare with this validator's weights on chain")
     k.add_argument("--burn-uid", type=int, default=0, help="the subnet's burn uid (default 0)")
     k.add_argument("--cap", type=float, default=CAP, help=f"the subnet's cap (default {CAP:g})")
     k.add_argument("--allow-private", action="store_true", help="ask miners on private addresses (local chains only)")
+    b = s.add_parser("publish", help="serve the subnet's state and validators' evidence over HTTP, read-only; needs no wallet")
+    _node(b, wallet=False)
+    b.add_argument("--evidence", action="append", default=[], type=_evidence, metavar="NAME=FILE",
+                   help="serve this evidence file as /evidence/NAME.json (repeat for more)")
+    b.add_argument("--label", action="append", default=[], type=_label, metavar="UID=NAME", help="a name to show for a uid (repeat for more)")
+    b.add_argument("--host", default="0.0.0.0")  # noqa: S104 (it is there to be read by others)
+    b.add_argument("--port", type=int, default=8094)
+    b.add_argument("--burn-uid", type=int, default=0, help="the subnet's burn uid (default 0)")
+    b.add_argument("--interval", type=_seconds, default=60, help="seconds between reads of the chain (default 60)")
     a = s.add_parser("selfaudit", help="play every known attack on the subnet's own reward rules, on this machine")
     a.set_defaults(func=cmd_selfaudit)
-    for parser, func in ((k, cmd_check), (t, cmd_targets), (p, cmd_prepare), (r, cmd_report), (f, cmd_search), (c, cmd_commit), (m, cmd_miner), (v, cmd_validator)):
+    for parser, func in ((k, cmd_check), (t, cmd_targets), (p, cmd_prepare), (r, cmd_report), (f, cmd_search), (c, cmd_commit), (m, cmd_miner), (v, cmd_validator),
+                         (b, cmd_publish)):
         if parser in (t, p, r, f, v, k):
             parser.add_argument("--target", action="append", metavar="NAME=DIR",
                                 help="a target scenario folder (default: the bundled ones, see `crucible subnet targets`)")

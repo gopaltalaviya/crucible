@@ -345,7 +345,7 @@ def _run(scenario: Scenario, world: World, backend: Backend, epochs: int, tempo:
         stored = after.weights[np.ix_(validator_uids, miner_uids)]
         stored = np.divide(stored, stored.sum(axis=1, keepdims=True), out=np.zeros_like(stored),
                            where=stored.sum(axis=1, keepdims=True) > 0)
-        if after.weights[validator_uids].sum() - after.weights[np.ix_(validator_uids, miner_uids)].sum() > WEIGHT_TOLERANCE \
+        if float(after.weights[validator_uids].sum()) - float(after.weights[np.ix_(validator_uids, miner_uids)].sum()) > WEIGHT_TOLERANCE \
                 or not np.abs(stored - sent).max() <= WEIGHT_TOLERANCE:
             raise ChainError(f"epoch {t}: the weights stored on chain are not the weights sent")
         if sent.sum() > 0 and not abs(after.incentive.sum() - 1.0) <= 0.01:
@@ -361,7 +361,7 @@ def _run(scenario: Scenario, world: World, backend: Backend, epochs: int, tempo:
         gaps.append(gap)
 
         world.reveal(after.consensus[miner_uids], after.incentive[miner_uids])
-        if after.incentive.sum() + after.dividends.sum() <= 1e-12:
+        if float(after.incentive.sum()) + float(after.dividends.sum()) <= 1e-12:
             # Nobody earned anything: the chain pays the whole emission by the stake going into the epoch.
             paid = before.stake[validator_uids] / before.stake.sum()
         else:

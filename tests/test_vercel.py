@@ -38,6 +38,13 @@ class VercelEntryTest(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/api/examples", timeout=60) as r:
             self.assertIn("examples", json.loads(r.read()))
 
+    def test_live_says_when_no_subnet_is_configured(self):
+        from unittest import mock
+        with mock.patch.dict("os.environ", {"CRUCIBLE_LIVE_URL": ""}), self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(self.base + "/api/live", timeout=5)
+        self.assertEqual(e.exception.code, 404)
+        self.assertIn("not connected", json.loads(e.exception.read())["error"])
+
     def test_run(self):
         with self.post(json.dumps({"example": "weak_subnet"}).encode()) as r:
             self.assertIn("report", json.loads(r.read()))
@@ -47,7 +54,7 @@ class VercelEntryTest(unittest.TestCase):
         page = (ROOT / "crucible" / "web" / "app.js").read_text(encoding="utf-8")
         called = set(re.findall(r"'(/api/[a-z-]+)'", page))
         self.assertLessEqual({"/api/examples", "/api/run", *POSTS}, called)
-        for path in sorted(called - {"/api/examples"}):
+        for path in sorted(called - {"/api/examples", "/api/live"}):
             with self.subTest(path), self.assertRaises(urllib.error.HTTPError) as e:
                 self.post(b"{}", path=path)
             self.assertEqual(e.exception.code, 400, path)      # refused for its content, not unknown

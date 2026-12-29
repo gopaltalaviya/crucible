@@ -22,7 +22,7 @@
       Crucible
     </a>
     <nav class="nav" aria-label="Sections">
-      <a href="#story">The idea</a><a href="#judge-h">Judge</a><a href="#tools">Tools</a><a href="#simulate">Simulator</a><a href="#threats">Attacks</a><a href="#chain">Proof</a><a href="#start">Start</a>
+      <a href="#story">The idea</a><a href="#judge-h">Judge</a><a href="#tools">Tools</a><a href="#simulate">Simulator</a><a href="#threats">Attacks</a><a href="#live">Live</a><a href="#chain">Proof</a><a href="#start">Start</a>
     </nav>
     <button type="button" id="pal-open" aria-label="Search menu (Ctrl+K)"><span class="palette-label">Search</span><span class="menu-label">Menu</span> <kbd>Ctrl K</kbd></button>
     <button type="button" id="theme">Dark theme</button>
@@ -367,12 +367,41 @@
     </div>
   </section>
 
+  <section id="live">
+    <div class="wrap">
+      <h2>The subnet on Bittensor testnet</h2>
+      <p class="lede">Miners commit attacks, validators judge them, and the chain decides who is paid. A copy of a known attack
+        should earn nothing, and so should a validator that lies.</p>
+      <p class="live-state" id="live-state" role="status">Reading the subnet…</p>
+      <div id="live-body" hidden>
+        <div class="table-wrap" role="region" aria-label="Miners on the live subnet" tabindex="0">
+          <table>
+            <caption>Miners</caption>
+            <thead><tr><th scope="col">Who</th><th scope="col">Committed at block</th><th scope="col">Validators found</th><th scope="col">Weight they give</th><th scope="col">Miner pay on chain</th></tr></thead>
+            <tbody id="live-miners"></tbody>
+          </table>
+        </div>
+        <div class="table-wrap live-gap" role="region" aria-label="Validators on the live subnet" tabindex="0">
+          <table>
+            <caption>Validators</caption>
+            <thead><tr><th scope="col">Who</th><th scope="col">Share of stake</th><th scope="col">Weights shown on chain</th><th scope="col">Validator pay on chain</th></tr></thead>
+            <tbody id="live-validators"></tbody>
+          </table>
+        </div>
+        <p class="panel-note" id="live-note"></p>
+        <h3 class="sub-h">Do not trust this page: check a validator yourself</h3>
+        <p class="panel-note">This replays a validator's published evidence against the chain. It needs no wallet and no account.</p>
+        <div class="copy-row"><pre class="term" id="live-cmd" tabindex="0" aria-label="Command to check a live validator"></pre><button type="button" class="chip" data-copy="live-cmd">Copy</button></div>
+      </div>
+    </div>
+  </section>
+
   <section id="chain">
     <div class="wrap">
       <h2>Checked on a real chain</h2>
       <p class="lede">The chain command registers the same agents as real neurons on a local subtensor chain, gives the
         validators real stake, and lets the chain's own epoch decide who is paid.
-        The figures below were recorded on a local development chain on 10 December 2026 and measured again, with the same results, on 14 December 2026. This page does not read a chain.</p>
+        The figures below were recorded on a local development chain on 10 December 2026 and measured again, with the same results, on 14 December 2026. These figures are recorded, not read from a chain now.</p>
       <h3 class="sub-h">A validator that lies</h3>
       <p class="panel-note">Recorded on a local development chain on 24 December 2026, once with Yuma 3 and once with classic Yuma and hidden weights. Two honest validators hold 55% of the stake.</p>
       <div class="table-wrap" role="region" aria-label="Recorded results with a lying validator" tabindex="0">

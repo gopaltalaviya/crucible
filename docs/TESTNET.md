@@ -36,13 +36,22 @@ export N=<netuid>
 btcli sudo check-start --netuid $N
 btcli sudo start --netuid $N -w crucible -H owner
 for h in finder copier ring val1 val2 val3; do btcli subnets register --netuid $N -w crucible -H $h; done
-btcli stake add --netuid $N --hotkey <val1 address> --amount-tao 2 -w crucible
-btcli stake add --netuid $N --hotkey <val2 address> --amount-tao 2 -w crucible
-btcli stake add --netuid $N --hotkey <val3 address> --amount-tao 1 -w crucible     # the one that lies
+btcli stake add --netuid $N --hotkey val1 --amount-tao 1.3 -w crucible --rate-tolerance 0.9
+btcli stake add --netuid $N --hotkey val2 --amount-tao 2.2 -w crucible --rate-tolerance 0.9
+btcli stake add --netuid $N --hotkey val3 --amount-tao 0.6 -w crucible --rate-tolerance 0.9     # the one that lies
 btcli subnets metagraph $N                         # the uid of each hotkey
 ```
 
-A subnet takes few registrations at a time. When one is refused, wait 20 minutes and repeat it. The burn uid below is the owner's, normally 0.
+A new subnet's registration price starts near 1 TAO, halves about every 72 minutes and rises by about a quarter with each registration:
+`btcli subnets burn-cost $N` shows it now. When a registration is refused, wait 20 minutes and repeat only that one.
+
+A new subnet's pool is small, so each stake raises the price: `val2` pays more than `val1` for about the same stake, and the default price limit of 5% would refuse
+all three.
+
+Expect no pay for the first 5000 blocks, about 17 hours. The chain gives the owner's hotkey the weight of root validators, far more than the validators here
+have, and it counts as active for that long although it never votes, so no miner reaches a majority. Moving stake between hotkeys does not change this.
+
+The burn uid below is the owner's, normally 0.
 
 ## 4. Miners
 
@@ -94,11 +103,20 @@ Use a user of its own, not root: [the validator runs the targets' code](../READM
 - `catching up on older commitments` is normal at the start: a new validator sets no weights until it has tried every commitment.
 - `<state> could not be read` after a crash is safe: the validator puts the file aside and judges everything again from the chain.
 
-## 7. Check a validator
+## 7. Let others check the validators
 
 ```sh
-crucible subnet check ~/val1.evidence.json --netuid $N --validator <val1 uid>
+crucible subnet publish --netuid $N --evidence val1="$HOME/val1.evidence.json" --evidence val2="$HOME/val2.evidence.json" --label <val1 uid>=val1 --label <val2 uid>=val2
 ```
 
-It needs no wallet, so anyone with the evidence file can run it. A subnet that hides new weights for a while gives `unproven` on the chain comparison at first.
+This needs no wallet. It serves the subnet's state at `/status.json` and each validator's evidence at `/evidence/<name>.json` on port 8094, read-only, so open
+that port as well. Anyone can then check a validator from their own machine:
+
+```sh
+crucible subnet check http://<public ip>:8094/evidence/val1.json --netuid $N --validator <val1 uid>
+```
+
+The check needs no wallet either, and it also takes a file. To show the subnet on the web page, start it with
+`CRUCIBLE_LIVE_URL=http://<public ip>:8094 crucible serve`, or set that variable where the page is hosted.
+A subnet that hides new weights for a while gives `unproven` on the chain comparison at first.
 [What each result means](../README.md#check-a-validator).

@@ -120,6 +120,21 @@ class BittensorChain:
         period, tempo = (int(self.sub.query(item, [self.netuid])) for item in (self.store.RevealPeriodEpochs, self.store.Tempo))
         return (period + 2) * (tempo + 1)
 
+    def state(self) -> dict:
+        """Every neuron as the chain has it at the last final block: shares of stake, incentive and dividends, and the weights shown."""
+        now = self.current_block()
+        view = self.sub.at(now)
+
+        def column(item) -> dict[int, Any]:
+            return dict(enumerate(view.query(item, [self.netuid]) or []))
+        stake, incentive, dividends = (column(i) for i in (self.store.StakeWeight, self.store.Incentive, self.store.Dividends))
+        permit, updated, shown = column(self.store.ValidatorPermit), column(self.store.LastUpdate), view.weights.weights(self.netuid)
+        neurons = [{"uid": uid, "hotkey": hotkey, "stake": int(stake.get(uid, 0)) / 65535, "incentive": int(incentive.get(uid, 0)) / 65535,
+                    "dividends": int(dividends.get(uid, 0)) / 65535, "permit": bool(permit.get(uid, False)), "updated": int(updated.get(uid, 0)),
+                    "weights": {str(int(u)): float(w) for u, w in shown.get(uid, {}).items()}}
+                   for uid, hotkey in sorted((int(u), str(h)) for u, h in view.query_map(self.store.Keys, [self.netuid]))]
+        return {"block": now, "tempo": int(view.query(self.store.Tempo, [self.netuid])), "neurons": neurons}
+
     def set_weights(self, w: dict[int, float]) -> bool:
         """False when it is too soon: a subnet lets a validator set weights once in so many blocks (100 on most)."""
         try:

@@ -258,13 +258,22 @@ class PageTest(unittest.TestCase):
     def test_chain_figures_are_the_recorded_ones_and_say_so(self):
         section = re.search(r'<section id="chain">(.*?)</section>', HTML, re.S).group(1)
         self.assertRegex(section, r"(?i)recorded on a local development chain")
-        self.assertRegex(section, r"(?i)this page does not read a chain")
+        self.assertRegex(section, r"(?i)these figures are recorded, not read from a chain now")
         readme = (WEB.parent.parent / "README.md").read_text(encoding="utf-8")
         rows = re.findall(r"^\| (?:Classic Yuma|Yuma 3)[^\n]*\| (\d of \d) \| ([\d.]+%) \| ([\d.]+) / ([\d.]+)", readme, re.M)
         self.assertEqual(len(rows), 4)
         for row in rows:
             for figure in row:
                 self.assertIn(figure, section)
+
+    def test_the_live_section_shows_no_figure_of_its_own(self):
+        """Every number in it comes from the running subnet, so nothing may look live while nothing was read."""
+        section = re.search(r'<section id="live"[^>]*>(.*?)</section>', HTML, re.S).group(1)
+        self.assertNotRegex(re.sub(r"<[^>]+>", "", section), r"\d")
+        self.assertRegex(section, r'id="live-state"[^>]*role="status"')
+        self.assertIn("'/api/live'", JS)
+        for said in ("Out of date", "Not connected", "hidden"):
+            self.assertIn(said, JS)
 
     def test_the_command_can_be_copied(self):
         self.assertIn('id="cmd"', HTML)
