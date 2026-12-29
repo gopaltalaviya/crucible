@@ -2,7 +2,7 @@
 
 **Attack your subnet's incentive mechanism before the miners do.**
 
-**[Open the web app](https://crucible-115456848943.asia-south1.run.app)**: judge an attack, test a reward rule and watch the live subnet. Nothing to install.
+**[Open the web app](https://crucible-115456848943.asia-south1.run.app)**: judge an attack on the bundled reward rules, see what breaking one costs, and watch the live subnet. Nothing to install.
 
 **Live on Bittensor testnet as subnet 814.** [See who it pays and check its validators](#on-testnet-subnet-814), without a wallet, or
 [mine on it](docs/MINE.md).
@@ -87,7 +87,8 @@ simulator. The simulator has ready-made attacks (a colluder taking over, a late 
 a self-dealing validator, a near copy with and without the fix), and lets you change the bond rule, the
 attacker kinds, the colluder's stake, the threshold, the sybil ring size and the seed. Every run draws pay per
 epoch for each group, so you can see when an attack starts to pay, and prints the same run as a `crucible run`
-command to copy. The chain results on the page are recorded figures; the page does not read a chain.
+command to copy. The local chain results on the page are recorded figures. With
+`CRUCIBLE_LIVE_URL` set, it also shows the state that a running subnet publishes. The page itself never reads a chain.
 
 It listens on 127.0.0.1 only, checks Host and Origin, accepts only JSON POSTs with a fixed set of bounded
 settings and listed choices, and never loads a scenario path from a request (scenarios run their scoring
