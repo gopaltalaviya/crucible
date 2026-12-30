@@ -102,6 +102,21 @@ class FixCheck(unittest.TestCase):
                 mock.patch.object(breaking, "_honest_order", return_value=1.0):
             self.assertEqual({r.state for r in check_fix("old", "new", seeds=(7, 8)).rows}, {"still open"})
 
+    def test_a_hole_that_pays_on_some_seeds_says_which(self):
+        """`crucible audit` runs one seed, so without this line the two commands seem to disagree."""
+        paid = {("new", 8): {"x"}, ("new", 9): {"x"}}
+        with mock.patch.object(breaking, "_split", side_effect=lambda r: r), \
+                mock.patch.object(breaking, "_paid", side_effect=lambda ref, attack, rule, seed, *_: paid.get((ref, seed), set())), \
+                mock.patch.object(breaking, "_honest_order", return_value=1.0):
+            some = check_fix("old", "new", seeds=(7, 8, 9))
+            every = check_fix("old", "new", seeds=(8, 9))
+            other = check_fix("old", "new", seeds=(7, 8), epochs=20, dim=36)
+        self.assertEqual({r.paid_seeds for r in some.rows}, {(8, 9)})
+        line = "copycat (classic, yuma3) pays on 2 of 3 seeds: 8, 9. To see one: crucible audit new --seed 8"
+        self.assertIn(line, format_fix(some).splitlines())
+        self.assertNotIn("pays on", format_fix(every))
+        self.assertIn("crucible audit new --seed 8 --epochs 20 --dim 36", format_fix(other))
+
     def test_a_different_group_that_starts_to_pay_is_a_new_hole(self):
         paid = {"old": {"colluder"}, "new": {"junk-partners"}}
         with mock.patch.object(breaking, "_split", side_effect=lambda r: r), \

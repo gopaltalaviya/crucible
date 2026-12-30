@@ -295,7 +295,8 @@ sybil-ring                        closed          closed
 ```
 
 `--spec attack.json` adds an attack that a miner found on the subnet (repeatable). The exit code is 1 while anything is open or the honest
-order got worse. A hole counts as closed only when the attack fails on all seeds. Both commands cover the attacks they run, not every attack.
+order got worse. A hole counts as closed only when the attack fails on all seeds. One that pays on some seeds only is listed with them,
+because `crucible audit` runs one seed and may show it contained. Both commands cover the attacks they run, not every attack.
 
 The web app (`crucible serve`) runs both on the bundled rules, under "For subnet owners". It never takes a visitor's code.
 

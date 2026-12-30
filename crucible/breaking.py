@@ -53,6 +53,7 @@ class FixRow:
     attack: str
     bond_rule: str
     state: str   # closed, still open, OPENED or contained
+    paid_seeds: tuple[int, ...] = ()     # the seeds on which the new version still pays
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,7 @@ class FixResult:
     rows: list[FixRow]
     honest_before: float   # 1 when better honest miners always earn more, 0 when pay has nothing to do with quality
     honest_after: float
+    dim: int = 16
 
     @property
     def honest_worse(self) -> bool:
@@ -165,9 +167,9 @@ def check_fix(before: str, after: str, specs=(), seeds=(7, 8, 9), epochs: int = 
     for attack in attacks:
         for rule in RULES:
             paid = [[_paid(ref, attack, rule, s, epochs, dim, max_scoring_ms) for s in seeds] for ref in (old, new)]
-            rows.append(FixRow(attack.name, rule, _state(*paid)))
-    order = [_honest_order(ref, seeds, epochs, dim, max_scoring_ms) for ref in (old, new)]
-    return FixResult(before, after, seeds, epochs, rows, *order)
+            rows.append(FixRow(attack.name, rule, _state(*paid), tuple(s for s, names in zip(seeds, paid[1], strict=True) if names)))
+    was, now = (_honest_order(ref, seeds, epochs, dim, max_scoring_ms) for ref in (old, new))
+    return FixResult(before, after, seeds, epochs, rows, was, now, dim)
 
 
 def _table(rows, cell) -> list[str]:
@@ -195,12 +197,26 @@ def format_price(result: PriceResult) -> str:
                       "This covers the attacks listed, not every attack."])
 
 
+def _some_seeds(result: FixResult) -> list[str]:
+    """A line for each hole that pays on some seeds only: a run on one of the other seeds shows it contained."""
+    rules: dict[tuple[str, tuple[int, ...]], list[str]] = {}
+    for r in result.rows:
+        if 0 < len(r.paid_seeds) < len(result.seeds):
+            rules.setdefault((r.attack, r.paid_seeds), []).append(r.bond_rule)
+    built_in = {a.name for a in ATTACKS}
+    also = (f" --epochs {result.epochs}" if result.epochs != 40 else "") + (f" --dim {result.dim}" if result.dim != 16 else "")
+    return [f"{attack} ({', '.join(by)}) pays on {len(seeds)} of {len(result.seeds)} seeds: {', '.join(map(str, seeds))}."
+            + (f" To see one: crucible audit {result.after} --seed {seeds[0]}{also}" if attack in built_in else "")
+            for (attack, seeds), by in rules.items()]
+
+
 def format_fix(result: FixResult) -> str:
     count = {s: sum(r.state == s for r in result.rows) for s in ("closed", "still open", "OPENED")}
     lines = [f"fix check: {result.before} -> {result.after}, {len(result.seeds)} seeds, {result.epochs} epochs", "",
              *_table(result.rows, lambda r: r.state), "",
              f"{count['closed']} closed, {count['still open']} still open, {count['OPENED']} newly opened "
              "(each attack counted once per bond rule)."]
+    lines += _some_seeds(result)
     order = f"{result.honest_before:.2f} before, {result.honest_after:.2f} after (1 = better honest miners always earn more)"
     lines.append(f"Pay follows honest quality less than it did: {order}." if result.honest_worse else f"Order of honest pay: {order}.")
     return "\n".join(lines)
