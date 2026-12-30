@@ -1,13 +1,14 @@
 """The chain shows one commitment per hotkey. A validator reads what each one replaced, so a later commitment never
 hides an earlier finding, and it pays nobody on a history it has not finished reading."""
 
+import io
 import json
 import threading
 import time
 import unittest
 import urllib.error
 import urllib.request
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -245,17 +246,55 @@ class PayTest(HistoryCase):
             self.chain.block = 10 + windows * WINDOW + 200
             self.assertEqual(self.rounds(self.fresh(f"v{windows}")), {0: 1.0}, windows)
 
-    def test_only_so_many_commitments_count_and_every_validator_agrees(self):
+    def test_a_finding_is_never_pushed_out_and_every_validator_agrees(self):
         self.miner(1, "alice", COPY, block=10)
+        self.miner(2, "bob", COPY, block=15)
         self.chain.block = 200
         early = self.fresh("early")
         self.assertIn(1, self.rounds(early))
-        for i in range(DEPTH - 1):
+        for i in range(DEPTH + 5):
             self.again(1, "alice", JUNK, block=20 + i)
-        self.assertIn(1, self.rounds(early))
-        self.again(1, "alice", JUNK, block=100)
-        self.assertEqual(self.rounds(early), {0: 1.0})
+        w = self.rounds(early)
+        self.assertIn(1, w)
+        self.assertNotIn(2, w)
+        self.assertEqual(self.rounds(self.fresh()), w)
+
+    def test_a_finder_cannot_sell_the_same_attack_again_after_its_pay_has_ended(self):
+        self.miner(1, "alice", COPY, block=10)
+        for i in range(DEPTH):
+            self.again(1, "alice", JUNK, block=WINDOW + 20 + i)
+        self.again(1, "alice", COPY, block=2 * WINDOW + 100)
+        self.miner(2, "bob", COPY, block=2 * WINDOW + 110)
+        self.chain.block = 2 * WINDOW + 200
         self.assertEqual(self.rounds(self.fresh()), {0: 1.0})
+
+    def test_only_so_many_commitments_count_in_one_period(self):
+        self.miner(1, "alice", JUNK, block=20)
+        for i in range(1, DEPTH):
+            self.again(1, "alice", JUNK, block=20 + i)
+        self.again(1, "alice", COPY, block=100)         # one too many
+        self.chain.block = 200
+        self.assertEqual(self.rounds(self.fresh()), {0: 1.0})
+        self.again(1, "alice", COPY, block=WINDOW + 60)     # a new period
+        self.chain.block = WINDOW + 200
+        self.assertIn(1, self.rounds(self.fresh("later")))
+
+    def test_slow_answers_that_do_not_help_hold_a_finder_back_no_longer_than_silence(self):
+        skipped = [0.0]
+
+        def slow(url, digest, allow_private=False, deadline=node.DEADLINE):
+            if url == "slow":
+                skipped[0] += deadline
+                raise ProtocolError("reply is not JSON")
+            return fetch(url, digest, allow_private, deadline)
+        for i in range(5):
+            self.again(2, "mallory", COPY, block=1 + i)
+        self.chain.urls[2] = "slow"
+        self.miner(1, "alice", COPY, block=30)
+        self.chain.block = 200
+        clock = SimpleNamespace(monotonic=lambda: time.monotonic() + skipped[0])
+        with mock.patch.object(node, "fetch", slow), mock.patch.object(node, "time", clock):
+            self.assertIn(1, self.fresh().step())
 
     def test_a_turn_is_measured_in_time_so_many_worthless_specs_cost_no_more_rounds(self):
         self.miner(2, "mallory", JUNK, block=1)
@@ -321,6 +360,40 @@ class PayTest(HistoryCase):
         again._ask = lambda *a: self.fail("judged twice")
         self.chain.commitment = lambda *a: self.fail("read twice")
         self.assertEqual(again.step(), w)
+
+
+class UpgradeTest(HistoryCase):
+    """The specs a validator was given outlive its verdicts, so a finder that is offline during an upgrade does not lose to its copier."""
+
+    def offline_finder(self):
+        self.miner(1, "alice", COPY, block=10)
+        self.miner(2, "bob", COPY, block=20)
+        self.chain.block = 200
+        v = self.fresh("v")
+        paid = self.rounds(v)
+        self.assertIn(1, paid)
+        self.chain.urls[1] = "http://127.0.0.1:9"       # nobody answers there
+        return v, paid
+
+    def test_new_rules_judge_again_without_asking_the_miners(self):
+        v, paid = self.offline_finder()
+        with mock.patch.object(node, "RULES", node.RULES + 1):
+            self.assertEqual(self.rounds(self.fresh("v")), paid)
+        self.assertEqual(v.state.with_suffix(".broken").exists(), False)
+
+    def test_specs_wait_for_their_turn_after_new_rules(self):
+        _, paid = self.offline_finder()
+        with mock.patch.object(node, "RULES", node.RULES + 1), mock.patch.object(node, "BUDGET", 1):
+            v = self.fresh("v")
+            v.last["alice"] = 200       # bob's turn comes first, so alice's spec has to be kept for a round
+            v.last["bob"] = 100
+            self.assertEqual(self.rounds(v), paid)
+
+    def test_a_broken_state_takes_the_specs_from_its_own_evidence(self):
+        v, paid = self.offline_finder()
+        v.state.write_text("{", encoding="utf-8")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.rounds(self.fresh("v")), paid)
 
 
 class ReplyTest(HistoryCase):

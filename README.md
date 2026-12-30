@@ -611,8 +611,9 @@ How a commitment is judged:
   Pay is recomputed every round, in block order, from the chain's own history, and a finding waits until
   every older commitment has had one try.
 - **A second finding keeps the first.** The chain shows one commitment per hotkey, and validators
-  read what each one replaced from the state of the block before it. A hotkey's latest 32 count, however old, so a
-  copy does not earn even after the finding's own pay has ended. Older blocks may
+  read what each one replaced from the state of the block before it, back to the first. No later commitment pushes a finding out, so neither a
+  copy nor the finder's own repeat earns, even after the finding's pay has ended. At most 32 commitments of a hotkey count in any
+  five days, the earliest first; more earn nothing. Older blocks may
   need an archive node: the SDK uses the public ones by itself on mainnet. A validator that cannot read the history
   sets no weights until it can, and a new one sets none until it has tried every commitment it found. A restarted miner
   that cannot read its own history serves only its newest spec. Keep serving the older specs.
@@ -623,6 +624,7 @@ How a commitment is judged:
   any other reply is asked for again. Hotkeys take turns to be judged, eight per round, and a turn has a time limit
   however many commitments it covers. So silence, constant recommits or piles of worthless specs delay the others by a few rounds:
   32 silent hotkeys held a new finding back until the fifth round, and 8 hotkeys that each served 32 worthless specs until the second.
+  An answer so slow that a turn's time is used up counts as silence.
 
 ### Check a validator
 
@@ -695,7 +697,14 @@ The liar publishes no evidence of its own, so the second command holds its weigh
 subnet's state in a browser, and `CRUCIBLE_LIVE_URL=http://8.231.93.211:8094 crucible serve` shows it as a page.
 
 Limits: we run all six neurons ourselves, on one machine, and the liar holds about 5% of the stake that `val1`, `val2` and the liar have together. A new subnet pays no
-miner for its first 5000 blocks when its owner's hotkey outweighs the validators, as it does here, so this table shows weights and not pay.
+miner for its first 5000 blocks when its owner's hotkey outweighs the validators, as it did here. Pay started after that:
+
+| Pay, read from the chain on 30 December 2026 (block 8770039) | Finder | Ring | Copier | Burned | `val1` | `val2` | Liar |
+|---|---|---|---|---|---|---|---|
+| Miner incentive | 32.5% | 34.8% | 0% | 32.7% | | | |
+| Validator dividends | | | | | 50.0% | 50.0% | 0% |
+
+The chain still counted the liar as active then, so its 0 is its pay for lying and not for being absent.
 
 ### On a local chain, with a validator that lies
 
@@ -731,7 +740,7 @@ runs the local image stopped fetching the public randomness that opens hidden we
 ### The mechanism, attacked
 
 ```sh
-crucible subnet selfaudit    # 18 attacks on the reward rules, through the real validator
+crucible subnet selfaudit    # 19 attacks on the reward rules, through the real validator
 ```
 
 The reward rules are a scoring mechanism too, so they get the same treatment. Each row is a test in
@@ -752,6 +761,7 @@ miners served over HTTP and a stand-in for the chain.
 | Recommit between two validators' rounds, to make them disagree | Both set the same weights | whole loop |
 | Wait behind a finder until it commits something else | Not paid | `selfaudit` |
 | Wait until the finder has made eight more commitments | Not paid | `selfaudit` |
+| Bury a finding under 32 worthless commitments and sell it again once its pay has ended | Not paid | `selfaudit` |
 | Wait until the finder loses its place on the subnet | Not paid by a validator that has the finder's spec, its own or a peer's | `selfaudit` |
 | Copy a finding and hope for a validator that has just joined | Not paid while it catches up | `selfaudit` |
 | Commit junk and serve a real attack in its place | Not paid | `selfaudit` |
@@ -768,7 +778,10 @@ Known limits:
 - An attack that needs no help takes over everything below its severity from one that does, even when it is far weaker, and
   later attacks that need help no longer count on that key.
 - A finding earns for about five days from its commit block. After that it pays nobody while it still counts.
-- A finder that commits 32 more times pushes its own finding out. The key is then open: a waiting copy can be paid for it.
+- A hotkey's 33rd commitment within five days earns nothing, even when it is a real finding.
+- Every commitment stays part of the history, so state and evidence grow with it. A validator reads each once, and a new one starts later on a subnet with
+  a long history. `check` reads them all every time, so somebody who pays for thousands of commitments can make it slow.
+- A finding of a hotkey that left is remembered as long as the chain still shows its commitment, and otherwise for five days.
 - Many registered hotkeys can still delay a new finding, by one round for every eight of them. So can specs that take long to
   judge: five of about eight seconds each, from one hotkey, held a finder back until the third round.
 - A finder that is offline when a validator first asks is not credited there until it answers, and a copy may be paid

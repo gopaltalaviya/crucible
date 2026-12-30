@@ -70,7 +70,7 @@ Then the same for `copier`, with `copier.json` and port 8092, once the finder's 
 ```sh
 crucible subnet validator --netuid $N --wallet crucible --hotkey val1 --state ~/val1.json --burn-uid 0
 crucible subnet validator --netuid $N --wallet crucible --hotkey val2 --state ~/val2.json --burn-uid 0
-btcli weights set --netuid $N --uids <copier uid> --weights 1 -w crucible -H val3        # the lie: repeat it once a day
+btcli weights set --netuid $N --uids <copier uid> --weights 1 -w crucible -H val3        # the lie: repeat it twice a day, because weights older than 5000 blocks (about 17 hours) do not count
 ```
 
 To keep one running after a restart, make it a service, `/etc/systemd/system/crucible-val1.service`:

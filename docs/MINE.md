@@ -58,4 +58,5 @@ crucible subnet check http://8.231.93.211:8094/evidence/val1.json --netuid 814 -
 ```
 
 It lists your commitment with what the validator decided, and replays it on your machine. New weights stay hidden for about an epoch (360 blocks, 72 minutes), so pay follows with a
-delay. A finding earns for about five days.
+delay. A finding earns for about five days. At most 32 of your
+commitments count in any five days, so do not spend them on junk.

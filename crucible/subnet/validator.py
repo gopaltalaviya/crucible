@@ -21,13 +21,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .judge import Unjudged, judge
-from .protocol import DELAY, MAX_REPLY, RULES, ProtocolError, history
+from .protocol import DELAY, MAX_REPLY, RULES, WINDOW, ProtocolError, counted, history
 from .score import Ledger, weights
 from .spec import NONCE_BYTES, canonical, commitment, parse_spec
 from .targets import Target
 from .verify import seeds_from
 
-WINDOW = 7200 * 5   # blocks of credit that count towards weights (about five days)
 MAX_PEER = 16 << 20     # bytes of another validator's evidence that are read, at most
 BUDGET = 8          # hotkeys that get a turn per round, at most; the rest wait for the next round
 DEADLINE = 10.0     # seconds of one turn for all fetches (connect, send, and read every byte), and as many for judging
@@ -185,7 +184,7 @@ class Validator:
         self.seen: dict[str, int] = {}       # hotkey -> block at which the chain last showed a commitment of it
         self.since: int | None = None        # the block of this validator's first round
         self.specs: dict[str, dict] = {}     # settled claim -> the spec and nonce its miner handed over
-        self.pending: dict[str, dict] = {}   # the same for a claim whose judging did not finish: its miner need not answer again
+        self.pending: dict[str, dict] = {}   # the same for a claim still to be judged, or judged again: its miner need not answer again
         self.sent = False                    # whether the chain took the last round's weights
         self.rounds: list[list] = []         # [block, weights] each time the weights changed, oldest first
         self.evidence = self.state.with_suffix(".evidence.json")   # what `crucible subnet check` reads
@@ -195,7 +194,8 @@ class Validator:
             self.last, self.tried, self.before = s.get("last", {}), s.get("tried", {}), s.get("before", {})
             self.seen, self.since, self.specs = s.get("seen", {}), s.get("since"), s.get("specs", {})
             self.rounds, self.pending = s.get("rounds", []), s.get("pending", {})
-            if s.get("rules") != RULES:      # judged by other rules: again
+            if s.get("rules") != RULES:      # judged by other rules: again, from the specs it has, so no miner needs to answer twice
+                self.pending = {**self.specs, **self.pending}
                 self.settled, self.specs = {}, {}
 
     def _saved(self) -> dict:
@@ -229,10 +229,10 @@ class Validator:
         tmp.replace(path)
 
     def _read_peers(self, wanted: Collection[str]) -> None:
-        """Specs that need no answer from a miner: those still pending here and those other validators were given. Each is checked
+        """Specs that need no answer from a miner: those still pending here, and those in its own evidence and other validators'. Each is checked
         against the hash on chain before it is used. Only `wanted` claims are kept."""
         self.shared = {name: [held] for name, held in self.pending.items()}
-        for path in self.peers:
+        for path in (self.evidence, *self.peers):      # its own first: all that is left when its state file is broken
             try:
                 with path.open("rb") as f:
                     raw = f.read(MAX_PEER + 1)
@@ -273,7 +273,8 @@ class Validator:
 
     def _turn(self, claims: list[tuple[str, tuple]], now: int) -> None:
         """Ask one hotkey for its specs and judge them, for DEADLINE seconds of waiting and DEADLINE seconds of judging at most;
-        the last spec may run over. The rest waits for the next turn. A hotkey that cannot be reached has had a try for all of them."""
+        the last spec may run over. The rest waits for the next turn. A hotkey that cannot be reached, or answers so slowly that its waiting is used up,
+        has had a try for all of them."""
         waited = worked = 0.0
         for name, (uid, hotkey, block, digest) in claims:
             if waited >= DEADLINE and name not in self.shared:
@@ -283,11 +284,12 @@ class Validator:
             try:
                 opened = self._ask(name, uid, hotkey, digest, DEADLINE - waited)
             except Silent:
-                self.tried.update({n: now for n, _ in claims if n not in self.shared and n not in self.settled})
                 opened, waited = None, DEADLINE     # what a peer handed over can still be judged
             else:
                 waited += time.monotonic() - start
             self.last[hotkey] = self.tried[name] = now
+            if waited >= DEADLINE:      # its waiting is used up, by silence or by slow answers: a try for everything it still has to answer
+                self.tried.update({n: now for n, _ in claims if n not in self.shared and n not in self.settled})
             if opened is None:
                 continue
             target, spec, nonce = opened
@@ -327,7 +329,7 @@ class Validator:
         try:
             for uid, hotkey, block, text in self.chain.commitments(now):
                 shown.add(hotkey)
-                claims += [(uid, hotkey, b, d) for b, d in history(block, text, partial(self._replaced, hotkey))]
+                claims += [(uid, hotkey, b, d) for b, d in counted(history(block, text, partial(self._replaced, hotkey)))]
         except Exception:
             self._save()    # nodes limit reads of old blocks: keep what was read, so the next round gets further
             raise
@@ -339,7 +341,7 @@ class Validator:
         self.settled = {k: v for k, v in self.settled.items() if k in names or k.split(":")[0] in away}
         self.tried = {k: v for k, v in self.tried.items() if k in names or k.split(":")[0] in away}
         self.specs = {k: v for k, v in self.specs.items() if k in self.settled}
-        self.pending = {k: v for k, v in self.pending.items() if k in self.tried}
+        self.pending = {k: v for k, v in self.pending.items() if k not in self.settled and (k in names or k.split(":")[0] in away)}
         self.last = {h: b for h, b in self.last.items() if h in self.seen}
         self.before = {k: v for k, v in self.before.items() if k.split(":")[0] in away or k in self.read}
         # Hotkeys take turns, longest since their last try first, a fixed time each, so neither miners that never
@@ -355,11 +357,11 @@ class Validator:
             turns.setdefault(hotkey, []).append((place, name, (uid, hotkey, block, digest)))
         for turn in sorted((sorted(t) for t in turns.values()), key=lambda t: (t[0][0][0], t[0][0][2], t[0][0][3]))[:BUDGET]:
             self._turn([(name, claim) for _, name, claim in turn], now)
-        counted: dict[str, tuple[int | None, str, int]] = dict(names)
+        known: dict[str, tuple[int | None, str, int]] = dict(names)
         for name in self.settled.keys() - names.keys():       # findings of hotkeys that left: known, not paid
             hotkey, at, _ = name.split(":")
-            counted[name] = (None, hotkey, int(at))
-        w, waiting = payout(counted, self.settled, self.tried, now, self.cap, self.burn_uid)
+            known[name] = (None, hotkey, int(at))
+        w, waiting = payout(known, self.settled, self.tried, now, self.cap, self.burn_uid)
         self._save()
         if waiting[0] < self.since:
             return {}
@@ -372,7 +374,7 @@ class Validator:
             self.rounds = [*(r for r in self.rounds if r[0] < now), [now, row]][-ROUNDS:]
             self._save()
         judged = {n: {**self.specs[n], "findings": self.settled[n]} if n in self.settled else None
-                  for n in counted if n in self.settled or n in self.tried}
+                  for n in known if n in self.settled or n in self.tried}
         self._write(self.evidence, {"v": 1, "rules": RULES, "block": now, "cap": self.cap, "burn_uid": self.burn_uid,
                                     "claims": judged, "weights": w, "rounds": self.rounds})
         return w

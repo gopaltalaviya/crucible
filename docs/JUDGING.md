@@ -17,7 +17,7 @@ The rest runs on any system:
 
 ```sh
 git clone https://github.com/gopaltalaviya/crucible && cd crucible && pip install -e .
-crucible subnet selfaudit                                   # 18 attacks on our own reward rules
+crucible subnet selfaudit                                   # 19 attacks on our own reward rules
 crucible audit examples/weak_subnet/scoring.py:score        # every built-in attack on one scoring function
 crucible serve                                              # then open "Judge an attack" or "For subnet owners"
 ```
@@ -28,6 +28,7 @@ crucible serve                                              # then open "Judge a
 |---|---|---|
 | Only attacks that reproduce are paid | "Judge an attack": the copier is a finding on `weak` and contained on `hardened` | Reproduced in a simulation of the consensus, not on a live subnet |
 | Copying a finding pays nothing, also after the finder commits other attacks or leaves | `crucible subnet selfaudit` | A finder that is offline when first asked is not credited until it answers |
+| A finding is sold once: no number of later commitments makes it payable again | `crucible subnet selfaudit` | A new validator reads every commitment back to the first, so a long history takes it longer to start |
 | Splitting a finding over hotkeys or steps pays the same as once | `crucible subnet selfaudit` | Two holes that pay the same attacker kind on one target count as one |
 | Luck does not pay | Ten fixed seeds set the severity and five from a later block must agree: `crucible/subnet/verify.py` | The ten are public, so tuning gains a little; an improvement must be over 20% |
 | Nothing found, nothing paid | `crucible subnet selfaudit`: junk burns everything | |
@@ -39,7 +40,7 @@ To mine on subnet 814: [MINE.md](MINE.md). To run a subnet of your own: [TESTNET
 
 | Claim | Check it | Limit |
 |---|---|---|
-| It runs on public testnet, and two honest validators set the same weights | [Subnet 814](../README.md#on-testnet-subnet-814) and the two commands above | We run all six neurons ourselves |
+| It runs on public testnet: the finder is paid, the copier and the lying validator get nothing, and two honest validators set the same weights | [Subnet 814](../README.md#on-testnet-subnet-814) and the two commands above | We run all six neurons ourselves |
 | The whole subnet runs on a chain: commit, serve, judge, set weights | [Recorded results](../README.md#on-a-local-chain-with-a-validator-that-lies); the command below them repeats the run (needs Docker and Linux or WSL) | A local development chain |
 | A lying validator with 45% of the stake earns nothing and is caught | Same results | A majority would decide the consensus |
 | Anyone can replay a validator's work | `crucible subnet check` | What only the validator saw is reported as unproven, never as ok |
@@ -64,5 +65,6 @@ To mine on subnet 814: [MINE.md](MINE.md). To run a subnet of your own: [TESTNET
 ## Scale
 
 - Searching is done by miners, off chain. A validator replays one spec per commitment, at most four groups, on fifteen seeds.
-- At most 32 commitments per hotkey count, hotkeys take turns, eight per round, and each turn has a deadline and a size cap, so the work per round is bounded.
+- At most 32 commitments per hotkey count in any five days, hotkeys take turns, eight per round, and each turn has a deadline and a size cap, so the work per round is bounded.
+  The history itself grows: `check` reads every commitment each time.
 - Limit: on testnet two honest validators agree, both ours. Agreement among many independent ones has not been tested.

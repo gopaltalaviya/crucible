@@ -18,7 +18,7 @@ from functools import partial
 
 from .isolate import checked
 from .judge import Unjudged
-from .protocol import DELAY, RULES, commit_text, history
+from .protocol import DELAY, RULES, commit_text, counted, history
 from .spec import commitment, parse_spec
 from .targets import Target
 from .validator import CLAIM_RE, Judging, fetch, findings_of, payout
@@ -146,7 +146,7 @@ def check(chain, targets: dict[str, Target], evidence, *, cap: float, burn_uid: 
     shown = set()
     for uid, hotkey, block, text in chain.commitments(now):
         shown.add(hotkey)
-        for b, digest in history(block, text, partial(lambda h, at: chain.commitment(h, at - 1), hotkey)):
+        for b, digest in counted(history(block, text, partial(lambda h, at: chain.commitment(h, at - 1), hotkey))):
             names[f"{hotkey}:{b}:{digest}"] = (uid, hotkey, b)
     # A hotkey that left the subnet still counts as first finder. Only the evidence names it, so it may be invented, and the node
     # may have no answer for it. That must not end the check: it would hide everything else that is wrong.

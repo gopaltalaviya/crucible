@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .miner import make_server, prepare
-from .protocol import parse_commit
+from .protocol import DEPTH, WINDOW, parse_commit
 from .targets import Target, load_target
 from .validator import BUDGET, Validator
 
@@ -209,6 +209,16 @@ def wait_for_a_busy_finder(s: Scene) -> tuple[float, float]:
     return s.pay(OTHER, rounds=3), 0
 
 
+def sell_it_again(s: Scene) -> tuple[float, float]:
+    """Pay for a finding ends after a while. Its finder buries it under worthless commitments and commits it once more."""
+    s.miner(OTHER, COPY, 10)
+    for i in range(DEPTH):
+        s.miner(OTHER, [{"name": "a", "kind": "junk"}], WINDOW + 20 + i, serve=False)
+    s.miner(OTHER, COPY, 2 * WINDOW + 100, serve=False)
+    s.chain.block = 2 * WINDOW + 200
+    return s.pay(OTHER, rounds=3), 0
+
+
 def fool_a_new_validator(s: Scene) -> tuple[float, float]:
     crowd, s.may_wait = 2 * BUDGET, True
     for i in range(crowd):
@@ -257,6 +267,7 @@ ATTACKS: list[tuple[str, str, Callable[[Scene], tuple[float, float]]]] = [
     ("Sell an attack in two steps", "guarded", sell_in_steps),
     ("Wait until the finder commits something else", "weak", wait_behind_the_finder),
     ("Wait until the finder has committed eight more", "weak", wait_for_a_busy_finder),
+    ("Sell a finding again once its pay has ended", "weak", sell_it_again),
     ("Wait until the finder loses its place", "weak", outlast_the_finder),
     ("The same, with a new validator that has a peer", "weak", outlast_the_finder_and_find_a_new_validator),
     ("Reach a validator that has just joined", "weak", fool_a_new_validator),

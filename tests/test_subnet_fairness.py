@@ -169,6 +169,7 @@ class LeftTheSubnetTest(NodeCase):
         e["claims"][name]["nonce"] = "00" * 16
         lie.write_text(json.dumps(e), encoding="utf-8")
         (Path(self.dir.name) / "late.json").unlink()
+        late.evidence.unlink()       # a new validator has neither file
         late = self.late(lie)
         late.step()
         self.assertNotIn(name, late.settled)
