@@ -20,7 +20,7 @@ from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .judge import Unjudged, judge
+from .judge import Unjudged, judge, machine_failed
 from .protocol import DELAY, MAX_REPLY, RULES, WINDOW, ProtocolError, counted, history
 from .score import Ledger, weights
 from .spec import NONCE_BYTES, canonical, commitment, parse_spec
@@ -111,7 +111,9 @@ def findings_of(target: Target, spec: dict, seeds: tuple[int, ...]) -> list:
         return [[f.key, round(f.severity, 6), list(f.helpers)] for f in judge(target, spec, seeds)]
     except Unjudged:
         raise
-    except Exception:   # anything a miner's spec can provoke is that miner's loss, never the round's
+    except Exception as e:   # anything a miner's spec can provoke is that miner's loss, never the round's
+        if machine_failed(e):
+            raise Unjudged(f"the machine stopped the judging: {e!r}") from e
         return []
 
 

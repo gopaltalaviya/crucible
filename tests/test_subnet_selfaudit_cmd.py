@@ -6,7 +6,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from crucible.cli import main
-from crucible.subnet import score, selfaudit
+from crucible.subnet import score, selfaudit, validator
 
 
 class SelfAuditCommandTest(unittest.TestCase):
@@ -34,6 +34,32 @@ class SelfAuditCommandTest(unittest.TestCase):
         with mock.patch.object(score.Ledger, "credits", lambda self: []), redirect_stdout(io.StringIO()) as out:
             self.assertEqual(main(["subnet", "selfaudit"]), 1)
         self.assertIn("FINDER NOT PAID", out.getvalue())
+
+    def test_a_machine_too_busy_to_answer_is_not_reported_as_a_paid_attack(self):
+        """The finder's own server misses the deadline once. That says nothing about the rules, and it is not a pass either."""
+        real = validator.fetch
+        for name in ("Spoil a known attack until it needs a helper", "Wait until the finder loses its place",
+                     "The same, with a new validator that has a peer"):
+            answers = iter([TimeoutError()])
+
+            def first_is_late(*args, late=answers, **kwargs):
+                for error in late:
+                    raise error
+                return real(*args, **kwargs)
+            one = [a for a in selfaudit.ATTACKS if a[0] == name]
+            self.assertEqual(len(one), 1)
+            with self.subTest(name), mock.patch.object(selfaudit, "ATTACKS", one), \
+                    mock.patch.object(validator, "fetch", first_is_late), redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["subnet", "selfaudit"]), 1)
+                self.assertIn("NOT MEASURED", out.getvalue())
+                self.assertNotIn("PAID", out.getvalue())
+
+    def test_a_round_without_weights_is_not_measured_either(self):
+        one = [a for a in selfaudit.ATTACKS if a[0] == "Submit junk"]
+        with mock.patch.object(selfaudit, "ATTACKS", one), mock.patch.object(validator.Validator, "step", lambda self: {}), \
+                redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(["subnet", "selfaudit"]), 1)
+        self.assertIn("NOT MEASURED", out.getvalue())
 
 
 if __name__ == "__main__":

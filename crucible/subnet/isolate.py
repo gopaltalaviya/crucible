@@ -20,16 +20,13 @@ from pathlib import Path
 
 import numpy as np
 
-from ..scenario import ScenarioError
-from .judge import MAX_RATIO, Unjudged, judge
+from .judge import MAX_RATIO, Unjudged, judge, machine_failed
 from .score import finding_key
-from .spec import SpecError
 from .targets import Target, load_target
 
 SECONDS = 120.0      # far above what the slowest honest spec takes, so a slower machine does not change a verdict
 MEMORY = 2 << 30     # bytes
 MAX_ANSWER = 1 << 16
-REFUSED = (MemoryError, OSError, RuntimeError)     # what scoring code raises when it runs into a limit, or the machine fails
 KEEP = ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LD_LIBRARY_PATH")    # what Python itself needs to start
 
 
@@ -99,8 +96,7 @@ def answer_of(target: Target, spec: dict, seeds: tuple[int, ...]) -> list | None
     try:
         return [[f.key, round(f.severity, 6), list(f.helpers)] for f in judge(target, spec, seeds)]
     except Exception as e:
-        cause = e.__cause__ if isinstance(e, (ScenarioError, SpecError)) else e
-        return None if isinstance(cause, REFUSED) and not isinstance(cause, RecursionError) else []
+        return None if machine_failed(e) else []
 
 
 def child() -> None:

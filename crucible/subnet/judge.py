@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..scenario import ScenarioError
 from .score import finding_key
+from .spec import SpecError
 from .targets import Target
 from .verify import in_order, target_seeds, verify
 
@@ -20,10 +22,17 @@ BOND_RULES = ({"version": 2}, {"version": 3})
 # made up for a spoiled copy, so the finding is the plainer one.
 PLAINER = {"noisy_copier": (("output_copier", {"noise"}),),
            "blend": (("output_copier", {"noise", "mix", "scale"}), ("noisy_copier", {"mix", "scale"}))}
+REFUSED = (MemoryError, OSError, RuntimeError)     # what scoring code raises when it runs into a limit, or the machine fails
 
 
 class Unjudged(Exception):
     """Judging did not finish. That says nothing about the spec, so it is not a refusal: try again later."""
+
+
+def machine_failed(e: Exception) -> bool:
+    """Whether a limit or the machine stopped the judging. Any other error is the spec's, and its miner's loss."""
+    cause = e.__cause__ if isinstance(e, (ScenarioError, SpecError)) else e
+    return isinstance(cause, REFUSED) and not isinstance(cause, RecursionError)
 
 
 @dataclass(frozen=True)

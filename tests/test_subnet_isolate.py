@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from crucible.subnet import isolate
+from crucible.scenario import ScenarioError
+from crucible.subnet import isolate, validator
 from crucible.subnet.isolate import checked, isolated
 from crucible.subnet.judge import Unjudged
 from crucible.subnet.score import finding_key
@@ -60,6 +61,17 @@ class Isolated(unittest.TestCase):
         for error, answer in ((KeyError("x"), []), (RecursionError(), []), (MemoryError(), None), (OSError(), None)):
             with self.subTest(repr(error)), mock.patch.object(isolate, "judge", side_effect=error):
                 self.assertEqual(isolate.answer_of(t, copier(t), SEEDS), answer)
+
+    def test_a_machine_that_fails_is_no_verdict_in_place_either(self):
+        t = load_target(ROOT / "weak_subnet", "weak")
+        wrapped = ScenarioError("scoring failed")
+        wrapped.__cause__ = MemoryError()
+        for error in (MemoryError(), OSError(), RuntimeError(), wrapped):
+            with self.subTest(repr(error)), mock.patch.object(validator, "judge", side_effect=error), self.assertRaises(Unjudged):
+                findings_of(t, copier(t), SEEDS)
+        for error in (KeyError("x"), RecursionError(), ScenarioError("bad")):
+            with self.subTest(repr(error)), mock.patch.object(validator, "judge", side_effect=error):
+                self.assertEqual(findings_of(t, copier(t), SEEDS), [])
 
     def test_what_the_scoring_prints_is_not_the_answer(self):
         t = self.target("    print('[]', flush=True)\n" + GOOD)

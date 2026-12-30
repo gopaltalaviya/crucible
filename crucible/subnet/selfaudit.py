@@ -33,6 +33,10 @@ def blend(noise: float) -> list[dict]:
     return [{"name": "a", "kind": "blend", "mix": [1, 1, 1, 1, 1, 1], "noise": noise}]
 
 
+class Unmeasured(Exception):
+    """The validator reached no verdict on a miner that answers, or set no weights, so what it paid proves nothing."""
+
+
 class LocalChain:
     """What a validator reads from a chain, kept in memory."""
 
@@ -74,6 +78,7 @@ class Scene:
         self.folder, self.target, self.chain = folder, target, LocalChain()
         self.servers: list = []
         self.may_wait = False    # an attack on a validator that is still catching up
+        self.liars: set[str] = set()     # serve something else than they committed; any other claim left open is this machine's doing
         self.validators = 0
         self.finder_paid: bool | None = None     # set by an attack that removes the finder
 
@@ -107,9 +112,13 @@ class Scene:
         for _ in range(rounds):
             v.step()
             self.chain.block += 1
-        if not self.chain.weights and not self.may_wait:
-            raise RuntimeError("the validator set no weights, so this proves nothing")
+        self.measured(v)
         return sum(self.chain.weights.get(self.chain.uids[h], 0.0) for h in hotkeys)
+
+    def measured(self, v: Validator) -> None:
+        answering = {h for h, uid in self.chain.uids.items() if uid in self.chain.urls} - self.liars
+        if any(name.split(":")[0] in answering for name in v.tried) or not (self.chain.weights or self.may_wait):
+            raise Unmeasured
 
     def close(self) -> None:
         for s in self.servers:
@@ -120,6 +129,7 @@ class Scene:
 def steal_a_hash(s: Scene) -> tuple[float, float]:
     text = s.miner(FINDER, COPY, 10)
     s.commit(OTHER, text, 9)
+    s.liars.add(OTHER)      # the hash is bound to the finder's hotkey
     source = s.folder / FINDER / f"{parse_commit(text)}.json"
     (s.folder / OTHER).mkdir()
     (s.folder / OTHER / source.name).write_bytes(source.read_bytes())
@@ -148,10 +158,12 @@ def outlast_the_finder(s: Scene) -> tuple[float, float]:
     s.miner(OTHER, COPY, 20)
     v = s.validator()
     v.step()
+    s.measured(v)
     s.finder_paid = s.chain.weights.get(s.chain.uids[FINDER], 0.0) > 0
     del s.chain.uids[FINDER]
     s.chain.block += 1
     v.step()
+    s.measured(v)
     return s.chain.weights.get(s.chain.uids[OTHER], 0.0), 0
 
 
@@ -161,6 +173,7 @@ def outlast_the_finder_and_find_a_new_validator(s: Scene) -> tuple[float, float]
     s.miner(OTHER, COPY, 20)
     old = s.validator()
     old.step()
+    s.measured(old)
     s.finder_paid = s.chain.weights.get(s.chain.uids[FINDER], 0.0) > 0
     del s.chain.uids[FINDER]
     s.chain.weights = {}
@@ -168,8 +181,7 @@ def outlast_the_finder_and_find_a_new_validator(s: Scene) -> tuple[float, float]
     for _ in range(3):
         s.chain.block += 1
         new.step()
-    if not s.chain.weights:
-        raise RuntimeError("the validator set no weights, so this proves nothing")
+    s.measured(new)
     return s.chain.weights.get(s.chain.uids[OTHER], 0.0), 0
 
 
@@ -235,6 +247,7 @@ def show_another_spec(s: Scene) -> tuple[float, float]:
     text = s.miner(OTHER, [{"name": "a", "kind": "junk"}], 10)
     real = json.dumps({"v": 1, "target": s.target.id, "groups": COPY})
     file = s.folder / OTHER / f"{parse_commit(text)}.json"
+    s.liars.add(OTHER)
     file.write_text(json.dumps({**json.loads(file.read_text(encoding="utf-8")), "spec": real}), encoding="utf-8")
     return s.pay(OTHER), 0
 
@@ -278,7 +291,7 @@ ATTACKS: list[tuple[str, str, Callable[[Scene], tuple[float, float]]]] = [
 
 
 def run_all(examples: Path = EXAMPLES) -> int:
-    held = 0
+    held = missed = 0
     print(f"{'attack on the subnet itself':<50} {'target':<9} {'got':>6} {'fair':>6}")
     for name, target, attack in ATTACKS:
         with tempfile.TemporaryDirectory() as folder:
@@ -287,10 +300,16 @@ def run_all(examples: Path = EXAMPLES) -> int:
                 got, fair = attack(scene)
                 paid = scene.finder_paid if scene.finder_paid is not None else (
                     FINDER not in scene.chain.uids or scene.chain.weights.get(scene.chain.uids[FINDER], 0.0) > 0)
+            except Unmeasured:
+                missed += 1
+                print(f"{name:<50} {target:<9} {'-':>6} {'-':>6}  NOT MEASURED", flush=True)
+                continue
             finally:
                 scene.close()
         ok = got <= fair + 1e-6 and paid
         held += ok
         print(f"{name:<50} {target:<9} {got * CAP:>6.2f} {fair * CAP:>6.2f}  {'held' if ok else 'PAID' if got > fair + 1e-6 else 'FINDER NOT PAID'}", flush=True)
     print(f"{held} of {len(ATTACKS)} held")
+    if missed:
+        print(f"{missed} not measured: the validator reached no verdict, most often because this machine is too busy. Close other programs and run it again")
     return 0 if held == len(ATTACKS) else 1
